@@ -42,12 +42,14 @@ def collect(jsb, airspeed_m_s: float, altitude_m: float, alpha0: float,
         alpha, beta = jsb.alpha_beta()
         surfaces = jsb.surfaces()
         force, moment = jsb.aero_load_body()
+        acceleration = jsb.derivatives()
         rows.append({
             **values, "alpha": alpha, "beta": beta,
             "alpha_dot": jsb.alpha_dot_rad_s(),
             "da": surfaces[0], "de": surfaces[1], "dr": surfaces[2],
             **jsb.aero_coefficient_inputs(),
             "u": x[0], "vv": x[1], "w": x[2],
+            "udot": acceleration[0], "wdot": acceleration[2],
             "fx": force[0], "fy": force[1], "fz": force[2],
             "mx": moment[0], "my": moment[1], "mz": moment[2],
         })
@@ -74,17 +76,13 @@ def _fit_metrics(observed: np.ndarray, predicted: np.ndarray) -> dict:
 
 def fit(data: dict, airspeed_m_s: float, span_m: float, chord_m: float,
         fixed_coefficients: dict | None = None) -> tuple[dict, dict]:
-    """Identify supported derivatives without hiding unmodelled terms in R².
+    """Fit the derivatives implemented by the nonlinear aerodynamic model.
 
-    CL and Cm are estimated with alpha-dot as a nuisance predictor. The
-    alpha-dot coefficient is diagnostic-only because the compact model does not
-    apply it at runtime; therefore applied-model R² is recomputed after
-    dropping that predictor. The joint fit helps expose rate-derivative
-    confounding without claiming that the complete extended model is deployed.
-
-    Drag is fitted using all implemented terms, including CD_alpha2 and
-    CD_abs_beta. A separate ablation score quantifies the effect of removing
-    the implemented absolute-sideslip drag term.
+    CL/Cm include alpha-dot using the nondimensional rate c*alpha_dot/(2V).
+    Cl includes an alpha-dependent yaw-rate derivative so tabular Cl_r(alpha)
+    behavior can be represented locally. The reported alpha-dot ablations keep
+    the selected coefficients fixed or refit without alpha-dot, explicitly
+    distinguishing physical-model coverage from a reduced-order approximation.
     """
     if not np.isfinite(airspeed_m_s) or airspeed_m_s <= 0.0:
         raise ValueError("airspeed_m_s must be finite and positive")
@@ -113,15 +111,16 @@ def fit(data: dict, airspeed_m_s: float, span_m: float, chord_m: float,
     alpha_dot_hat = np.asarray(data["alpha_dot"], dtype=float) * chord_m / (2 * airspeed_m_s)
     ones = np.ones_like(alpha)
     plan = {
-        "CL": ([ones, alpha, de, q_hat], ["CL0", "CL_alpha", "CL_de", "CL_q"]),
+        "CL": ([ones, alpha, de, q_hat, alpha_dot_hat],
+               ["CL0", "CL_alpha", "CL_de", "CL_q", "CL_adot"]),
         "CD": ([ones, alpha, alpha**2, de**2, np.abs(beta)],
                ["CD0", "CD_alpha", "CD_alpha2", "CD_de2", "CD_abs_beta"]),
         "CY": ([beta, da, dr, p_hat, r_hat],
                ["CY_beta", "CY_da", "CY_dr", "CY_p", "CY_r"]),
-        "Cl": ([beta, p_hat, r_hat, da, dr],
-               ["Cl_beta", "Cl_p", "Cl_r", "Cl_da", "Cl_dr"]),
-        "Cm": ([ones, alpha, q_hat, de],
-               ["Cm0", "Cm_alpha", "Cm_q", "Cm_de"]),
+        "Cl": ([beta, p_hat, r_hat, alpha * r_hat, da, dr],
+               ["Cl_beta", "Cl_p", "Cl_r", "Cl_r_alpha", "Cl_da", "Cl_dr"]),
+        "Cm": ([ones, alpha, q_hat, de, alpha_dot_hat],
+               ["Cm0", "Cm_alpha", "Cm_q", "Cm_de", "Cm_adot"]),
         "Cn": ([beta, p_hat, r_hat, da, dr],
                ["Cn_beta", "Cn_p", "Cn_r", "Cn_da", "Cn_dr"]),
     }
@@ -140,51 +139,34 @@ def fit(data: dict, airspeed_m_s: float, span_m: float, chord_m: float,
         X = np.column_stack(columns)
         y = np.asarray(data[channel], dtype=float)
         model_solution, *_ = np.linalg.lstsq(X, y, rcond=None)
-        selected_solution = model_solution
-        extended_metrics = None
-        if channel in ("CL", "Cm"):
-            # Include the JSBSim alpha-dot rate as a nuisance predictor when
-            # identifying the supported CL/Cm terms. The returned vector below
-            # omits only the final alpha-dot coefficient; the run-time model
-            # does not apply that additional force/moment term.
-            X_extended = np.column_stack([X, alpha_dot_hat])
-            extended_solution, *_ = np.linalg.lstsq(X_extended, y, rcond=None)
-            # Use the joint fit for the supported coefficient estimates so
-            # q-dependent aerodynamic effects are not silently absorbed into
-            # q derivatives when alpha-dot is omitted as a predictor. The
-            # alpha-dot coefficient itself remains diagnostic-only: the compact
-            # model does not apply it at run time. Compare deployed-model R²
-            # below with the alpha-dot column excluded.
-            selected_solution = extended_solution[:-1]
-            q_index = names.index(f"{channel}_q")
-            diagnostics[f"{channel}_adot"] = float(extended_solution[-1])
-            diagnostics[f"{channel}_q_only_fit"] = float(model_solution[q_index])
-            diagnostics[f"{channel}_q_alpha_dot_adjusted"] = float(extended_solution[q_index])
-            extended_metrics = _fit_metrics(y, X_extended @ extended_solution)
         effective_solution = (
-            selected_solution if fixed_coefficients is None
+            model_solution if fixed_coefficients is None
             else np.asarray([fixed_coefficients[name] for name in names], dtype=float)
         )
         for name, value in zip(names, map(float, effective_solution)):
             coefficients[name] = value
-
-        # The score below is the performance of the actual coefficients that
-        # will be passed into AeroCoefficients, not the extended diagnostic.
         actual_metrics = _fit_metrics(y, X @ effective_solution)
-        best_supported_metrics = _fit_metrics(y, X @ model_solution)
-        quality[channel] = {
-            **actual_metrics,
-            "r_squared_best_supported_terms": best_supported_metrics["r_squared"],
-        }
-        if extended_metrics is not None:
-            quality[channel]["r_squared_with_alpha_dot_diagnostic"] = (
-                extended_metrics["r_squared"]
+        fitted_metrics = _fit_metrics(y, X @ model_solution)
+        quality[channel] = {**actual_metrics, "r_squared_fitted": fitted_metrics["r_squared"]}
+
+        if channel in ("CL", "Cm"):
+            # The last column is alpha-dot. Compare the deployed model against
+            # the same coefficient set with that physical term removed, and
+            # separately refit a reduced model to expose derivative confounding.
+            X_no_adot = X[:, :-1]
+            no_adot_solution, *_ = np.linalg.lstsq(X_no_adot, y, rcond=None)
+            q_index = names.index(f"{channel}_q")
+            diagnostics[f"{channel}_adot"] = float(effective_solution[-1])
+            diagnostics[f"{channel}_q_only_fit"] = float(no_adot_solution[q_index])
+            diagnostics[f"{channel}_q_alpha_dot_adjusted"] = float(effective_solution[q_index])
+            quality[channel]["r_squared_without_alpha_dot_same_coefficients"] = (
+                _fit_metrics(y, X_no_adot @ effective_solution[:-1])["r_squared"]
+            )
+            quality[channel]["r_squared_without_alpha_dot_refit"] = (
+                _fit_metrics(y, X_no_adot @ no_adot_solution)["r_squared"]
             )
 
         if channel == "CD":
-            # Quantify the effect of removing the now-implemented beta-drag
-            # term. The reported CD R² above uses all coefficients the model
-            # actually applies, including CD_abs_beta.
             X_without_beta = X[:, :-1]
             without_beta_solution, *_ = np.linalg.lstsq(X_without_beta, y, rcond=None)
             without_beta_metrics = _fit_metrics(y, X_without_beta @ without_beta_solution)
@@ -201,7 +183,10 @@ def reconstruction_error(coeffs: dict, data: dict, geometry) -> dict:
 
     aero = AeroCoefficients(**coeffs)
     aero_without_beta_drag = AeroCoefficients(**{**coeffs, "CD_abs_beta": 0.0})
-    force_errors, moment_errors, force_errors_without_beta_drag = [], [], []
+    aero_without_alpha_dot = AeroCoefficients(**{**coeffs, "CL_adot": 0.0, "Cm_adot": 0.0})
+    force_errors, moment_errors = [], []
+    force_errors_without_beta_drag, force_errors_without_alpha_dot = [], []
+    moment_errors_without_alpha_dot = []
     for i in range(len(data["alpha"])):
         velocity = np.array([data["u"][i], data["vv"][i], data["w"][i]])
         args = (
@@ -209,25 +194,32 @@ def reconstruction_error(coeffs: dict, data: dict, geometry) -> dict:
             data["p"][i], data["q"][i], data["r"][i], geometry,
             np.array([data["da"][i], data["de"][i], data["dr"][i]]),
         )
-        force, moment, _ = aerodynamic_loads(*args, aero)
-        force_without_beta, _, _ = aerodynamic_loads(*args, aero_without_beta_drag)
+        force, moment, _ = aerodynamic_loads(*args, aero, data["alpha_dot"][i])
+        force_without_beta, _, _ = aerodynamic_loads(*args, aero_without_beta_drag, data["alpha_dot"][i])
+        force_without_alpha_dot, moment_without_alpha_dot, _ = aerodynamic_loads(*args, aero_without_alpha_dot, 0.0)
         jsb_force = np.array([data["fx"][i], data["fy"][i], data["fz"][i]])
         jsb_moment = np.array([data["mx"][i], data["my"][i], data["mz"][i]])
         force_errors.append(force - jsb_force)
         force_errors_without_beta_drag.append(force_without_beta - jsb_force)
+        force_errors_without_alpha_dot.append(force_without_alpha_dot - jsb_force)
         moment_errors.append(moment - jsb_moment)
+        moment_errors_without_alpha_dot.append(moment_without_alpha_dot - jsb_moment)
 
     force_errors = np.asarray(force_errors)
     force_errors_without_beta_drag = np.asarray(force_errors_without_beta_drag)
+    force_errors_without_alpha_dot = np.asarray(force_errors_without_alpha_dot)
     moment_errors = np.asarray(moment_errors)
+    moment_errors_without_alpha_dot = np.asarray(moment_errors_without_alpha_dot)
     return {
         "force_rms_N": np.sqrt(np.mean(force_errors**2, axis=0)).tolist(),
         "force_max_N": np.max(np.abs(force_errors), axis=0).tolist(),
         "force_rms_without_abs_sideslip_drag_N": np.sqrt(
             np.mean(force_errors_without_beta_drag**2, axis=0)
         ).tolist(),
+        "force_rms_without_alpha_dot_N": np.sqrt(np.mean(force_errors_without_alpha_dot**2, axis=0)).tolist(),
         "moment_rms_Nm": np.sqrt(np.mean(moment_errors**2, axis=0)).tolist(),
         "moment_max_Nm": np.max(np.abs(moment_errors), axis=0).tolist(),
+        "moment_rms_without_alpha_dot_Nm": np.sqrt(np.mean(moment_errors_without_alpha_dot**2, axis=0)).tolist(),
         "force_span_N": np.std(np.array([data["fx"], data["fy"], data["fz"]]), axis=1).tolist(),
         "moment_span_Nm": np.std(np.array([data["mx"], data["my"], data["mz"]]), axis=1).tolist(),
     }
