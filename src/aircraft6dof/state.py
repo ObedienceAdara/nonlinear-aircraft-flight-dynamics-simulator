@@ -37,5 +37,5 @@ class Environment:
     gravity_ned_m_s2: np.ndarray=field(default_factory=lambda: np.array([0.,0.,9.80665]))
     # Time derivatives of the NED wind/gust velocity fields (m/s²). These are
     # needed when differentiating air-relative velocity for alpha-dot.
-    wind_dot_ned_m_s_s: np.ndarray=field(default_factory=lambda: np.zeros(3))
-    gust_dot_ned_m_s_s: np.ndarray=field(default_factory=lambda: np.zeros(3))
+    wind_dot_ned_m_s2: np.ndarray=field(default_factory=lambda: np.zeros(3))
+    gust_dot_ned_m_s2: np.ndarray=field(default_factory=lambda: np.zeros(3))
