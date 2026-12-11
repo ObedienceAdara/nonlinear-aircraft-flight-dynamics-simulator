@@ -58,11 +58,14 @@ def write(summary:dict,path:Path)->None:
   rate_rows="| Not available | Historical snapshot predates direct p/r derivative diagnostics | — | — |"
  else:
   rate_pairs=(
+   ("Cl_beta","Cl_beta","Cl_beta"),
    ("Cl_p","Cl_p","Cl_p"),
    ("Cl_r","Cl_r","Cl_r_at_trim"),
    ("Cl_r_alpha","Cl_r_alpha_finite_difference","Cl_r_alpha"),
+   ("Cn_beta","Cn_beta","Cn_beta"),
    ("Cn_p","Cn_p","Cn_p"),
    ("Cn_r","Cn_r","Cn_r"),
+   ("CY_beta","CY_beta","CY_beta"),
    ("CY_p","CY_p","CY_p"),
    ("CY_r","CY_r","CY_r"),
   )
