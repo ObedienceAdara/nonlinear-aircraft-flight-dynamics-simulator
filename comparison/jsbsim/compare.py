@@ -113,6 +113,52 @@ def mode_dict(modes):
  return {k:{"re":m.eigenvalue.real,"im":m.eigenvalue.imag,"wn_rad_s":m.wn_rad_s,"zeta":m.zeta,
   "period_s":m.period_s,"time_constant_s":m.time_constant_s,"time_to_double_s":m.time_to_double_s} for k,m in modes.items()}
 
+def lateral_spiral_diagnostic(A_jsbsim: np.ndarray, A_repo: np.ndarray) -> dict:
+ """Compare lateral A blocks and first-order sensitivity of the spiral root.
+
+ The sensitivity d(lambda)/d(A_ij) = l_i*r_j/(l.T*r) uses left/right
+ eigenvectors of the repository lateral block. It is a local diagnostic, not
+ a causal proof; the full matrix delta is also returned for inspection.
+ """
+ indices = [1, 3, 5, 6]  # [v, p, r, phi] in STATE8
+ names = ("v", "p", "r", "phi")
+ A_js = np.asarray(A_jsbsim)[np.ix_(indices, indices)]
+ A_rp = np.asarray(A_repo)[np.ix_(indices, indices)]
+ eigvals, right = np.linalg.eig(A_rp)
+ real_indices = [i for i, value in enumerate(eigvals) if abs(value.imag) < 1e-8]
+ spiral_index = min(real_indices, key=lambda i: abs(eigvals[i].real))
+ spiral_value = eigvals[spiral_index]
+ left_values, left_vectors = np.linalg.eig(A_rp.T)
+ left_index = int(np.argmin(np.abs(left_values - spiral_value)))
+ rvec = right[:, spiral_index]
+ lvec = left_vectors[:, left_index]
+ normalization = np.vdot(lvec, rvec)
+ sensitivity = np.outer(np.conjugate(lvec), rvec) / normalization
+ delta = A_js - A_rp
+ contributions = sensitivity * delta
+ ordered = sorted(((i, j) for i in range(4) for j in range(4)),
+                  key=lambda ij: abs(contributions[ij[0], ij[1]]), reverse=True)
+ return {
+  "state_order": list(names),
+  "A_jsbsim": A_js.tolist(),
+  "A_repo": A_rp.tolist(),
+  "A_jsbsim_minus_repo": delta.tolist(),
+  "repo_spiral_eigenvalue_per_s": float(np.real(spiral_value)),
+  "first_order_spiral_eigenvalue_shift_per_s": float(np.real(np.sum(contributions))),
+  "first_order_contributions_per_s": {
+   f"d_lambda_d_A[{names[i]},{names[j]}]": float(np.real(contributions[i, j]))
+   for i in range(4) for j in range(4)
+  },
+  "dominant_entries": [
+   {"entry": f"A[{names[i]},{names[j]}]",
+    "jsbsim": float(A_js[i, j]), "repo": float(A_rp[i, j]),
+    "jsbsim_minus_repo": float(delta[i, j]),
+    "first_order_spiral_shift_per_s": float(np.real(contributions[i, j]))}
+   for i, j in ordered[:6]
+  ],
+ }
+
+
 def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
  jt=trim_jsbsim(J,V_TRIM,ALT); rt=trim(aircraft,env,TrimCondition(V_TRIM,ALT)); lin=linearize_trim(aircraft,env,rt)
  Aj,Bj=jsbsim_jacobian(J,jt); Ar=lin.A[np.ix_(OUR_IDX,OUR_IDX)]; Br=lin.B[OUR_IDX][:,[0,1,2,3]].copy(); Br[:,3]/=T_MAX_N
@@ -123,6 +169,7 @@ def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
   "thrust_N":rt.controls.throttle*T_MAX_N,"residual":rt.residual_norm}},
   "A_jsbsim":Aj.tolist(),"A_repo":Ar.tolist(),"B_jsbsim":Bj.tolist(),"B_repo":Br.tolist(),
   "state_names":STATE8,"input_names":INPUTS,"modes_jsbsim":mj,"modes_repo":mr,
+  "lateral_spiral_diagnostic":lateral_spiral_diagnostic(Aj,Ar),
   "_trim_jsbsim":jt,"_trim_repo":rt}
 
 def doublet(t,t0,width,amp):
