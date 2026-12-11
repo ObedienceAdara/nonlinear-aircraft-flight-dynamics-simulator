@@ -52,6 +52,25 @@ def write(summary:dict,path:Path)->None:
  diagnostic=fq["diagnostics"]
  fitted_coefficients=stock["fitted_coefficients"]
  spiral_diag=stock["level2"].get("lateral_spiral_diagnostic")
+ rate_js=stock["level2"].get("local_aero_rate_derivatives_jsbsim")
+ rate_repo=stock["level2"].get("local_aero_rate_derivatives_repo")
+ if rate_js is None or rate_repo is None:
+  rate_rows="| Not available | Historical snapshot predates direct p/r derivative diagnostics | — | — |"
+ else:
+  rate_pairs=(
+   ("Cl_p","Cl_p","Cl_p"),
+   ("Cl_r","Cl_r","Cl_r_at_trim"),
+   ("Cl_r_alpha","Cl_r_alpha_finite_difference","Cl_r_alpha"),
+   ("Cn_p","Cn_p","Cn_p"),
+   ("Cn_r","Cn_r","Cn_r"),
+   ("CY_p","CY_p","CY_p"),
+   ("CY_r","CY_r","CY_r"),
+  )
+  rate_rows="\\n".join(
+   f"| {label} | {rate_js[js_key]:+.5f} | {rate_repo[repo_key]:+.5f} | "
+   f"{rate_repo[repo_key]-rate_js[js_key]:+.5f} |"
+   for label,js_key,repo_key in rate_pairs
+  )
  if spiral_diag is None:
   spiral_rows="| Not available | Historical snapshot predates lateral A-matrix sensitivity diagnostics | — | — | — |"
  else:
@@ -149,6 +168,16 @@ The spiral root is a real, slow eigenvalue of the lateral block [v, p, r, phi]. 
 {spiral_rows}
 
 The sensitivity is evaluated about the repository's spiral eigenvalue and is only a first-order local decomposition. It identifies which Jacobian entries account for the root shift; it is not a substitute for nonlinear maneuver comparison or validation at additional operating points.
+
+### Direct aerodynamic rate-derivative check
+
+The local aerodynamic coefficient Jacobian is independently estimated by finite-differencing JSBSim loads around the trim with small body p/r perturbations. It includes the aerodynamic reference-point force-to-moment transfer already present in JSBSim's applied loads.
+
+| Derivative | JSBSim finite difference | Repository fit | Repository - JSBSim |
+|---|---:|---:|---:|
+{rate_rows}
+
+This comparison distinguishes a coefficient-identification mismatch from a difference introduced later by inertia coupling and the rigid-body Jacobian. The (C_{l_r}) and (C_{l_{r\alpha}}) rows are especially relevant to (A_{p,r}); the (C_{n_r}) row checks the smaller yaw-moment contribution through the nonzero (I_{xz}) term.
 
 ## Level 3 — time responses
 
