@@ -19,18 +19,20 @@ def pipeline(no_alpha_dot:bool,with_cases:bool=True,common_coefficients:dict|Non
   # The alpha-dependent C172 Cl_r table is poorly represented by a broad
   # random-sample regression near its alpha=0 table boundary. Anchor its value
   # and local slope to centered finite differences at the selected trim point.
-  coeffs,quality=C.calibrate_local_lateral_rate_derivatives(J,jt,identified)
+  coeffs,lateral_calibration=C.calibrate_local_lateral_rate_derivatives(J,jt,identified)
   coeffs,quality=fit(data,C.V_TRIM,mp["wing_span_m"],mp["mean_chord_m"],
                      fixed_coefficients=coeffs)
  else:
   # Keep the full coefficient set, including the trim-pivoted Cl_r calibration,
   # fixed across stock and alpha-dot-disabled JSBSim reference runs.
+  lateral_calibration=None
   coeffs,quality=fit(data,C.V_TRIM,mp["wing_span_m"],mp["mean_chord_m"],
                      fixed_coefficients=common_coefficients)
  aircraft=build_repo_model(J,coeffs); env=build_environment(J,C.ALT)
  out={"mass_properties":{k:(v.tolist() if hasattr(v,"tolist") else v) for k,v in mp.items()},
   "environment":{"density_kg_m3":env.density_kg_m3,"gravity_down_m_s2":float(env.gravity_ned_m_s2[2])},
   "fitted_coefficients":coeffs,"fit_quality":quality,
+  "lateral_rate_calibration":lateral_calibration,
   "reconstruction":reconstruction_error(coeffs,data,aircraft.parameters.geometry)}
  if common_coefficients is not None:
   out["independent_refit_diagnostic"]={
