@@ -53,7 +53,7 @@ def test_local_roll_yaw_rate_derivatives_match_jsbsim_at_trim(plane, fitted):
     assert repo_rates["Cl_r_alpha"] == pytest.approx(
         jsbsim_rates["Cl_r_alpha_finite_difference"], rel=1e-7
     )
-    for name in ("Cl_p", "Cn_p", "Cn_r", "CY_p", "CY_r"):
+    for name in ("Cl_beta", "Cl_p", "Cn_beta", "Cn_p", "Cn_r", "CY_beta", "CY_p", "CY_r"):
         assert repo_rates[name] == pytest.approx(jsbsim_rates[name], rel=0.01)
 
 def test_aero_fit_is_good_where_model_can_represent_it(fitted):
