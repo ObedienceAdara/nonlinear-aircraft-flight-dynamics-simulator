@@ -39,8 +39,8 @@ def state_derivative(s:AircraftState,u:ControlInput,e:Environment,p:AircraftPara
     a=air_data(s.velocity_body_m_s,s.quaternion_bn,e)
     controls=np.array([u.aileron,u.elevator,u.rudder])
     C=dcm_body_to_ned_from_quat(s.quaternion_bn)
-    wind_dot_ned=(np.asarray(e.wind_dot_ned_m_s_s,dtype=float)
-                  +np.asarray(e.gust_dot_ned_m_s_s,dtype=float))
+    wind_dot_ned=(np.asarray(e.wind_dot_ned_m_s2,dtype=float)
+                  +np.asarray(e.gust_dot_ned_m_s2,dtype=float))
     fb0,_,_=aerodynamic_loads(e.density_kg_m3,a.velocity_body_m_s,a.alpha_rad,a.beta_rad,
                               *om,p.geometry,controls,p.aero,0.0)
     fp,mp=p.propulsion.force_and_moment(u.throttle,a.airspeed_m_s)
