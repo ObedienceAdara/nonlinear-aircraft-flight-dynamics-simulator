@@ -51,12 +51,15 @@ def write(summary:dict,path:Path)->None:
  corrected_angular=l1.get("max_abs_angular_error_after_frame_correction_rad_s2",corr[3:6])
  diagnostic=fq["diagnostics"]
  fitted_coefficients=stock["fitted_coefficients"]
- spiral_diag=stock["level2"]["lateral_spiral_diagnostic"]
- spiral_rows="\n".join(
-  f"| {x['entry']} | {x['jsbsim']:+.6f} | {x['repo']:+.6f} | "
-  f"{x['jsbsim_minus_repo']:+.6f} | {x['first_order_spiral_shift_per_s']:+.6e} |"
-  for x in spiral_diag["dominant_entries"]
- )
+ spiral_diag=stock["level2"].get("lateral_spiral_diagnostic")
+ if spiral_diag is None:
+  spiral_rows="| Not available | Historical snapshot predates lateral A-matrix sensitivity diagnostics | — | — | — |"
+ else:
+  spiral_rows="\n".join(
+   f"| {x['entry']} | {x['jsbsim']:+.6f} | {x['repo']:+.6f} | "
+   f"{x['jsbsim_minus_repo']:+.6f} | {x['first_order_spiral_shift_per_s']:+.6e} |"
+   for x in spiral_diag["dominant_entries"]
+  )
  fits=[]
  for k in ("CL","CD","CY","Cl","Cm","Cn"):
   alpha_dot_score=fq[k].get("r_squared_without_alpha_dot_same_coefficients")
