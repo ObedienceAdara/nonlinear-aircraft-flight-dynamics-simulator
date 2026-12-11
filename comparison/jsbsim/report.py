@@ -51,6 +51,12 @@ def write(summary:dict,path:Path)->None:
  corrected_angular=l1.get("max_abs_angular_error_after_frame_correction_rad_s2",corr[3:6])
  diagnostic=fq["diagnostics"]
  fitted_coefficients=stock["fitted_coefficients"]
+ spiral_diag=stock["level2"]["lateral_spiral_diagnostic"]
+ spiral_rows="\n".join(
+  f"| {x['entry']} | {x['jsbsim']:+.6f} | {x['repo']:+.6f} | "
+  f"{x['jsbsim_minus_repo']:+.6f} | {x['first_order_spiral_shift_per_s']:+.6e} |"
+  for x in spiral_diag["dominant_entries"]
+ )
  fits=[]
  for k in ("CL","CD","CY","Cl","Cm","Cn"):
   alpha_dot_score=fq[k].get("r_squared_without_alpha_dot_same_coefficients")
@@ -100,15 +106,15 @@ The **Applied-model R²** uses predictors and coefficient values now implemented
 The fitted alpha-dot derivatives are now deployed, not merely retained as diagnostics. The coefficient terms use the JSBSim nondimensionalization:
 
 \[
-\hat{\dot\alpha}=\dot\alpha\frac{\bar c}{2V},\quad
-C_L=\ldots+C_{L_{\dot\alpha}}\hat{\dot\alpha},\quad
-C_m=\ldots+C_{m_{\dot\alpha}}\hat{\dot\alpha}.
+alpha_dot_hat = alpha_dot * c_bar / (2 V)
+CL = ... + CL_adot * alpha_dot_hat
+Cm = ... + Cm_adot * alpha_dot_hat
 \]
 
 The kinematic rate is evaluated from the air-relative body velocity and acceleration:
 
 \[
-\dot\alpha=\frac{u_a\dot w_a-w_a\dot u_a}{u_a^2+w_a^2}.
+alpha_dot = (u_air*w_dot_air - w_air*u_dot_air) / (u_air**2 + w_air**2)
 \]
 
 Lift depends on alpha-dot, while alpha-dot depends on the acceleration produced by lift. The implementation therefore solves this scalar feedback algebraically for the current state instead of estimating alpha-dot by finite differences or applying a one-step lag. Time-varying wind/gust acceleration is included in the air-relative acceleration derivative. JSBSim's C172 XML uses CL_adot = 1.7 and Cm_adot = -5.2 at this operating point; the identified deployed values are CL_adot = {fitted_coefficients.get('CL_adot', 0.0):.3f} and Cm_adot = {fitted_coefficients.get('Cm_adot', 0.0):.3f}. The regression also estimates Cl_r_alpha = {fitted_coefficients.get('Cl_r_alpha', 0.0):.3f}, representing the alpha dependence of roll moment due to yaw rate.
@@ -137,7 +143,7 @@ The spiral root is a real, slow eigenvalue of the lateral block [v, p, r, phi]. 
 
 | Lateral A-matrix entry | JSBSim | Repository | Difference | First-order spiral-root shift (1/s) |
 |---|---:|---:|---:|---:|
-{stock['level2']['lateral_spiral_diagnostic'] and chr(10).join(f"| {x['entry']} | {x['jsbsim']:+.6f} | {x['repo']:+.6f} | {x['jsbsim_minus_repo']:+.6f} | {x['first_order_spiral_shift_per_s']:+.6e} |" for x in stock['level2']['lateral_spiral_diagnostic']['dominant_entries'])}
+{spiral_rows}
 
 The sensitivity is evaluated about the repository's spiral eigenvalue and is only a first-order local decomposition. It identifies which Jacobian entries account for the root shift; it is not a substitute for nonlinear maneuver comparison or validation at additional operating points.
 
