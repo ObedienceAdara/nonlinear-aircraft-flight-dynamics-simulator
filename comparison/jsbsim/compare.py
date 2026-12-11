@@ -189,6 +189,23 @@ def jsbsim_local_aero_rate_derivatives(J:JsbPlane,tr:dict,delta_rate:float=0.02,
  return at_trim
 
 
+def calibrate_local_lateral_rate_derivatives(J:JsbPlane,trim_result:dict,coefficients:dict)->tuple[dict,dict]:
+ """Anchor Cl_r and its alpha slope to JSBSim finite differences at trim.
+
+ The C172 Clr table has a lower alpha boundary at zero and a nontrivial local
+ slope. A least-squares fit over a wider randomized alpha interval can return
+ a high global R² while missing the local derivative that sets the spiral root.
+ This helper directly identifies the derivative at the trim alpha and its
+ forward slope within the tabulated domain, then pivots the compact model there.
+ """
+ local=jsbsim_local_aero_rate_derivatives(J,trim_result)
+ updated=dict(coefficients)
+ updated["Cl_r"]=local["Cl_r"]
+ updated["Cl_r_alpha"]=local["Cl_r_alpha_finite_difference"]
+ updated["Cl_r_alpha_ref_rad"]=local["alpha_reference_rad"]
+ return updated,local
+
+
 def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
  jt=trim_jsbsim(J,V_TRIM,ALT); rt=trim(aircraft,env,TrimCondition(V_TRIM,ALT)); lin=linearize_trim(aircraft,env,rt)
  Aj,Bj=jsbsim_jacobian(J,jt); Ar=lin.A[np.ix_(OUR_IDX,OUR_IDX)]; Br=lin.B[OUR_IDX][:,[0,1,2,3]].copy(); Br[:,3]/=T_MAX_N
@@ -203,8 +220,9 @@ def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
   "local_aero_rate_derivatives_jsbsim":jsbsim_local_aero_rate_derivatives(J,jt),
   "local_aero_rate_derivatives_repo":{
    "Cl_p":aircraft.parameters.aero.Cl_p,
-   "Cl_r_at_trim":aircraft.parameters.aero.Cl_r+aircraft.parameters.aero.Cl_r_alpha*jt["alpha_rad"],
+   "Cl_r_at_trim":aircraft.parameters.aero.Cl_r+aircraft.parameters.aero.Cl_r_alpha*(jt["alpha_rad"]-aircraft.parameters.aero.Cl_r_alpha_ref_rad),
    "Cl_r_alpha":aircraft.parameters.aero.Cl_r_alpha,
+    "Cl_r_alpha_ref_rad":aircraft.parameters.aero.Cl_r_alpha_ref_rad,
    "Cn_p":aircraft.parameters.aero.Cn_p,
    "Cn_r":aircraft.parameters.aero.Cn_r,
    "CY_p":aircraft.parameters.aero.CY_p,
