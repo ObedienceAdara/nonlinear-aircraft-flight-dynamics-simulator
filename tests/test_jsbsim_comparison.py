@@ -15,6 +15,7 @@ from identify_aero import collect, fit  # noqa: E402
 import make_model as model_builder  # noqa: E402
 from jsb import JsbPlane  # noqa: E402
 from models import build_environment, build_repo_model  # noqa: E402
+from aircraft6dof.airdata import alpha_dot_from_air_relative_acceleration  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -63,13 +64,18 @@ def test_trim_and_modes_match_jsbsim(plane, fitted):
         assert result["modes_repo"][name]["wn_rad_s"] == pytest.approx(
             result["modes_jsbsim"][name]["wn_rad_s"], rel=.02
         ), name
-        damping_tolerance = 0.12 if name == "short_period" else 0.03
+        damping_tolerance = 0.05 if name == "short_period" else 0.03
         assert result["modes_repo"][name]["zeta"] == pytest.approx(
             result["modes_jsbsim"][name]["zeta"], rel=damping_tolerance
         ), name
     assert result["modes_repo"]["roll_subsidence"]["re"] == pytest.approx(
         result["modes_jsbsim"]["roll_subsidence"]["re"], rel=.02
     )
+    assert result["modes_repo"]["spiral"]["re"] == pytest.approx(
+        result["modes_jsbsim"]["spiral"]["re"], rel=.05
+    )
+    spiral_diagnostic = result["lateral_spiral_diagnostic"]
+    assert spiral_diagnostic["dominant_entries"][0]["entry"] == "A[p,r]"
 
 
 def test_aileron_pulse_response_matches(plane, fitted):
@@ -98,6 +104,26 @@ def test_collected_alpha_dot_is_finite_and_varies(fitted):
     assert np.isfinite(data["alpha_dot"]).all()
     assert np.std(data["alpha_dot"]) > 1e-8
 
+def test_jsbsim_alpha_dot_matches_kinematic_definition(fitted):
+    _, _, _, _, data = fitted
+    calculated = np.array([
+        alpha_dot_from_air_relative_acceleration(
+            np.array([u, v, w]), np.array([udot, 0.0, wdot])
+        )
+        for u, v, w, udot, wdot in zip(
+            data["u"], data["vv"], data["w"], data["udot"], data["wdot"]
+        )
+    ])
+    np.testing.assert_allclose(calculated, data["alpha_dot"], rtol=1e-9, atol=1e-10)
+
+
+def test_alpha_dependent_roll_yaw_rate_derivative_is_identified(fitted):
+    _, _, _, coeffs, _ = fitted
+    assert "Cl_r_alpha" in coeffs
+    assert np.isfinite(coeffs["Cl_r_alpha"])
+    assert coeffs["Cl_r_alpha"] > 0.5
+
+
 def test_pitch_rate_derivatives_are_adjusted_for_alpha_dot(fitted):
     _, _, quality, coeffs, _ = fitted
     diagnostic = quality["diagnostics"]
@@ -106,14 +132,14 @@ def test_pitch_rate_derivatives_are_adjusted_for_alpha_dot(fitted):
     assert abs(coeffs["CL_q"] - diagnostic["CL_q_only_fit"]) > 0.2
     assert abs(coeffs["Cm_q"] - diagnostic["Cm_q_only_fit"]) > 0.5
 
-def test_alpha_dot_terms_are_diagnostic_not_deployed_coefficients(fitted):
+def test_alpha_dot_terms_are_deployed_coefficients(fitted):
     _, _, quality, coeffs, _ = fitted
-    assert "CL_adot" in quality["diagnostics"]
-    assert "Cm_adot" in quality["diagnostics"]
-    assert "CL_adot" not in coeffs
-    assert "Cm_adot" not in coeffs
-    assert np.isfinite(quality["diagnostics"]["CL_adot"])
-    assert np.isfinite(quality["diagnostics"]["Cm_adot"])
+    assert "CL_adot" in coeffs and "Cm_adot" in coeffs
+    assert coeffs["CL_adot"] == pytest.approx(quality["diagnostics"]["CL_adot"])
+    assert coeffs["Cm_adot"] == pytest.approx(quality["diagnostics"]["Cm_adot"])
+    assert np.isfinite(coeffs["CL_adot"]) and np.isfinite(coeffs["Cm_adot"])
+    assert quality["CL"]["r_squared"] > quality["CL"]["r_squared_without_alpha_dot_same_coefficients"]
+    assert quality["Cm"]["r_squared"] > quality["Cm"]["r_squared_without_alpha_dot_same_coefficients"]
 
 def test_drag_quadratic_alpha_coefficient_is_fitted(fitted):
     _, _, _, coeffs, _ = fitted
@@ -155,7 +181,8 @@ def test_fit_can_score_a_fixed_coefficient_set(fitted, plane):
     observed = data["CL"]
     predicted = (fixed["CL0"] + fixed["CL_alpha"] * alpha
                  + fixed["CL_de"] * de
-                 + fixed["CL_q"] * data["q"] * mp["mean_chord_m"] / (2 * C.V_TRIM))
+                 + fixed["CL_q"] * data["q"] * mp["mean_chord_m"] / (2 * C.V_TRIM)
+                 + fixed["CL_adot"] * data["alpha_dot"] * mp["mean_chord_m"] / (2 * C.V_TRIM))
     expected_r2 = 1.0 - np.sum((observed - predicted) ** 2) / np.sum(
         (observed - np.mean(observed)) ** 2
     )
