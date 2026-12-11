@@ -17,7 +17,7 @@ class AeroCoefficients:
     CD_abs_beta:float=0.
     # Unsteady lift/pitch derivatives use alpha_dot_hat = alpha_dot*c/(2V).
     # Cl_r_alpha captures the C172-like alpha dependence of the roll-yaw-rate term.
-    CL_adot:float=0.; Cm_adot:float=0.; Cl_r_alpha:float=0.
+    CL_adot:float=0.; Cm_adot:float=0.; Cl_r_alpha:float=0.; Cl_r_alpha_ref_rad:float=0.
 
 def coefficient_buildup(alpha,beta,p,q,r,V,span,chord,controls,c,alpha_dot_rad_s=0.0):
     da,de,dr=controls; V=max(float(V),MIN_RATE_NORMALIZATION_AIRSPEED_M_S)
@@ -28,7 +28,7 @@ def coefficient_buildup(alpha,beta,p,q,r,V,span,chord,controls,c,alpha_dot_rad_s
       "CD":(c.CD0+c.CD_alpha*alpha+c.CD_alpha2*alpha**2+c.CD_de2*de**2
             +c.CD_abs_beta*abs(beta)),
       "CY":c.CY_beta*beta+c.CY_da*da+c.CY_dr*dr+c.CY_p*ph+c.CY_r*rh,
-      "Cl":c.Cl_beta*beta+c.Cl_p*ph+(c.Cl_r+c.Cl_r_alpha*alpha)*rh+c.Cl_da*da+c.Cl_dr*dr,
+      "Cl":c.Cl_beta*beta+c.Cl_p*ph+(c.Cl_r+c.Cl_r_alpha*(alpha-c.Cl_r_alpha_ref_rad))*rh+c.Cl_da*da+c.Cl_dr*dr,
       "Cm":c.Cm0+c.Cm_alpha*alpha+c.Cm_q*qh+c.Cm_de*de+c.Cm_adot*adot_hat,
       "Cn":c.Cn_beta*beta+c.Cn_p*ph+c.Cn_r*rh+c.Cn_da*da+c.Cn_dr*dr}
 
