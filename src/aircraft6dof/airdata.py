@@ -46,6 +46,28 @@ class AirData:
     beta_rad: float
 
 
+def alpha_dot_from_air_relative_acceleration(velocity_body_m_s, acceleration_body_m_s2) -> float:
+    """Kinematic angle-of-attack rate from air-relative body velocity/acceleration.
+
+    For alpha = atan2(w_air, u_air), differentiate the two-argument arctangent:
+    alpha_dot = (u_air * w_dot_air - w_air * u_dot_air) / (u_air² + w_air²).
+    The lateral component does not enter this planar angle derivative. At a
+    vanishing longitudinal/vertical flow magnitude, alpha is undefined and the
+    same zero-flow convention as :func:`air_data` is used.
+    """
+    velocity = np.asarray(velocity_body_m_s, dtype=float)
+    acceleration = np.asarray(acceleration_body_m_s2, dtype=float)
+    if velocity.shape != (3,) or acceleration.shape != (3,):
+        raise ValueError("velocity and acceleration must each have shape (3,)")
+    if not np.isfinite(velocity).all() or not np.isfinite(acceleration).all():
+        raise ValueError("velocity and acceleration must be finite")
+    u_air, w_air = float(velocity[0]), float(velocity[2])
+    denominator = u_air * u_air + w_air * w_air
+    if denominator <= MIN_AIRSPEED_M_S**2:
+        return 0.0
+    return float((u_air * acceleration[2] - w_air * acceleration[0]) / denominator)
+
+
 def air_data(velocity_body_m_s, quaternion_bn, environment) -> AirData:
     """Relative wind, airspeed, alpha and beta.
 
