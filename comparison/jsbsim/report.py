@@ -105,17 +105,17 @@ The **Applied-model R²** uses predictors and coefficient values now implemented
 
 The fitted alpha-dot derivatives are now deployed, not merely retained as diagnostics. The coefficient terms use the JSBSim nondimensionalization:
 
-\[
+```text
 alpha_dot_hat = alpha_dot * c_bar / (2 V)
 CL = ... + CL_adot * alpha_dot_hat
 Cm = ... + Cm_adot * alpha_dot_hat
-\]
+```
 
 The kinematic rate is evaluated from the air-relative body velocity and acceleration:
 
-\[
+```text
 alpha_dot = (u_air*w_dot_air - w_air*u_dot_air) / (u_air**2 + w_air**2)
-\]
+```
 
 Lift depends on alpha-dot, while alpha-dot depends on the acceleration produced by lift. The implementation therefore solves this scalar feedback algebraically for the current state instead of estimating alpha-dot by finite differences or applying a one-step lag. Time-varying wind/gust acceleration is included in the air-relative acceleration derivative. JSBSim's C172 XML uses CL_adot = 1.7 and Cm_adot = -5.2 at this operating point; the identified deployed values are CL_adot = {fitted_coefficients.get('CL_adot', 0.0):.3f} and Cm_adot = {fitted_coefficients.get('Cm_adot', 0.0):.3f}. The regression also estimates Cl_r_alpha = {fitted_coefficients.get('Cl_r_alpha', 0.0):.3f}, representing the alpha dependence of roll moment due to yaw rate.
 
