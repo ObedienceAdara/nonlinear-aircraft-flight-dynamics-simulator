@@ -204,7 +204,9 @@ def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
    "Cl_p":aircraft.parameters.aero.Cl_p,
    "Cl_r_at_trim":aircraft.parameters.aero.Cl_r+aircraft.parameters.aero.Cl_r_alpha*jt["alpha_rad"],
    "Cl_r_alpha":aircraft.parameters.aero.Cl_r_alpha,
+   "Cn_p":aircraft.parameters.aero.Cn_p,
    "Cn_r":aircraft.parameters.aero.Cn_r,
+   "CY_p":aircraft.parameters.aero.CY_p,
    "CY_r":aircraft.parameters.aero.CY_r},
   "_trim_jsbsim":jt,"_trim_repo":rt}
 
