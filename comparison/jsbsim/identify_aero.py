@@ -55,6 +55,7 @@ def collect(jsb, airspeed_m_s: float, altitude_m: float, alpha0: float,
         })
     data = {key: np.array([row[key] for row in rows]) for key in rows[0]}
     data["rho"] = jsb.environment()["density_kg_m3"]
+    data["alpha_ref_rad"] = float(alpha0)
     return data
 
 
@@ -105,6 +106,13 @@ def fit(data: dict, airspeed_m_s: float, span_m: float, chord_m: float,
         if not np.isfinite(values).all():
             raise ValueError(f"sample channel {key!r} contains non-finite values")
     alpha, beta, de, da, dr = (data_vectors[key] for key in ("alpha", "beta", "de", "da", "dr"))
+    alpha_reference = float(
+        fixed_coefficients.get("Cl_r_alpha_ref_rad", data.get("alpha_ref_rad", np.mean(alpha)))
+        if fixed_coefficients is not None else data.get("alpha_ref_rad", np.mean(alpha))
+    )
+    if not np.isfinite(alpha_reference):
+        raise ValueError("alpha_ref_rad must be finite")
+
     p_hat = np.asarray(data["p"], dtype=float) * span_m / (2 * airspeed_m_s)
     q_hat = np.asarray(data["q"], dtype=float) * chord_m / (2 * airspeed_m_s)
     r_hat = np.asarray(data["r"], dtype=float) * span_m / (2 * airspeed_m_s)
@@ -117,7 +125,9 @@ def fit(data: dict, airspeed_m_s: float, span_m: float, chord_m: float,
                ["CD0", "CD_alpha", "CD_alpha2", "CD_de2", "CD_abs_beta"]),
         "CY": ([beta, da, dr, p_hat, r_hat],
                ["CY_beta", "CY_da", "CY_dr", "CY_p", "CY_r"]),
-        "Cl": ([beta, p_hat, r_hat, alpha * r_hat, da, dr],
+        # Cl_r is identified and applied at alpha_reference, avoiding a poorly
+        # conditioned extrapolation from a broad sample range to alpha = 0.
+        "Cl": ([beta, p_hat, r_hat, (alpha - alpha_reference) * r_hat, da, dr],
                ["Cl_beta", "Cl_p", "Cl_r", "Cl_r_alpha", "Cl_da", "Cl_dr"]),
         "Cm": ([ones, alpha, q_hat, de, alpha_dot_hat],
                ["Cm0", "Cm_alpha", "Cm_q", "Cm_de", "Cm_adot"]),
@@ -174,6 +184,7 @@ def fit(data: dict, airspeed_m_s: float, span_m: float, chord_m: float,
             diagnostics["CD_rms_residual_without_abs_beta"] = without_beta_metrics["rms_residual"]
             diagnostics["CD_max_residual_without_abs_beta"] = without_beta_metrics["max_residual"]
 
+    coefficients["Cl_r_alpha_ref_rad"] = alpha_reference
     quality["diagnostics"] = diagnostics
     return coefficients, quality
 
