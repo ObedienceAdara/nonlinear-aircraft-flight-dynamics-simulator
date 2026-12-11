@@ -288,41 +288,5 @@ def main(argv: list[str] | None = None) -> int:
     return run_scenario(args.scenario, args.output_dir)
 
 
-def main() -> int:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    aircraft = build_aircraft()
-    env0 = environment(0.0)
-    initial_condition = trim_initial_condition(aircraft, env0)
-    control_schedule = lambda t: controls(t, initial_condition.controls)
-    actuators = build_actuators(initial_condition.controls)
-    try:
-        history = Simulator(aircraft).run(
-            initial_condition.state,
-            control_schedule,
-            environment,
-            duration_s=40.0,
-            dt_s=0.02,
-            actuators=actuators,
-        )
-        export_simulation(
-            history,
-            OUTPUT_DIR,
-            controls=control_schedule,
-            environment=environment,
-            aircraft=aircraft,
-        )
-    except SimulationDivergenceError as exc:
-        print(exc.report(), file=sys.stderr)
-        return 2
-
-    print("Aircraft 6-DOF simulation complete.")
-    print(f"Output directory: {OUTPUT_DIR}")
-    print(f"Samples: {len(history.time_s)}")
-    print(f"Initial condition: numerical trim at {initial_condition.condition.airspeed_m_s:.1f} m/s, "
-          f"{initial_condition.condition.altitude_m:.0f} m.")
-    print("Atmosphere: fixed 1,000 m reference conditions throughout the demonstration.")
-    print("Generated simulation.csv, simulation_summary.json, and engineering plots.")
-    return 0
-
 if __name__ == "__main__":
     raise SystemExit(main())
