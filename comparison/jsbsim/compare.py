@@ -180,7 +180,21 @@ def jsbsim_local_aero_rate_derivatives(J:JsbPlane,tr:dict,delta_rate:float=0.02,
   names=("Cl","Cn","CY")
   return {f"{name}_{axis}":float((plus[name]-minus[name])/(2.*delta_rate*rate_scale)) for name in names}
  at_trim={**derivative(alpha,"p"),**derivative(alpha,"r")}
- # C172's Clr table starts at alpha=0; use a one-sided forward difference
+ # Local beta derivatives contribute to A[p,v] and A[r,v]. Sample beta
+ # symmetrically at fixed airspeed and alpha around the trim condition.
+ beta_delta=0.02
+ def coeff_beta(beta_value:float)->dict:
+  x=np.array([V_TRIM*np.cos(alpha)*np.cos(beta_value),
+              V_TRIM*np.sin(beta_value),
+              V_TRIM*np.sin(alpha)*np.cos(beta_value),
+              0.,0.,0.,0.,alpha,0.])
+  J.set_state(x,ALT,(0.,de,0.,0.))
+  return J.aero_coefficient_inputs()
+ beta_plus=coeff_beta(beta_delta)
+ beta_minus=coeff_beta(-beta_delta)
+ for name in ("Cl","Cn","CY"):
+  at_trim[f"{name}_beta"]=(beta_plus[name]-beta_minus[name])/(2.*beta_delta)
+ # The C172 Clr table starts at alpha=0; use a one-sided forward difference
  # so the local slope is not contaminated by extrapolation below that boundary.
  upper=derivative(alpha+alpha_step,"r")["Cl_r"]
  at_trim["Cl_r_alpha_finite_difference"]=(upper-at_trim["Cl_r"])/alpha_step
@@ -203,6 +217,9 @@ def calibrate_local_lateral_rate_derivatives(J:JsbPlane,trim_result:dict,coeffic
  updated["Cl_r"]=local["Cl_r"]
  updated["Cl_r_alpha"]=local["Cl_r_alpha_finite_difference"]
  updated["Cl_r_alpha_ref_rad"]=local["alpha_reference_rad"]
+ updated["Cl_beta"]=local["Cl_beta"]
+ updated["Cn_beta"]=local["Cn_beta"]
+ updated["CY_beta"]=local["CY_beta"]
  return updated,local
 
 
@@ -219,12 +236,15 @@ def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
   "lateral_spiral_diagnostic":lateral_spiral_diagnostic(Aj,Ar),
   "local_aero_rate_derivatives_jsbsim":jsbsim_local_aero_rate_derivatives(J,jt),
   "local_aero_rate_derivatives_repo":{
+   "Cl_beta":aircraft.parameters.aero.Cl_beta,
    "Cl_p":aircraft.parameters.aero.Cl_p,
    "Cl_r_at_trim":aircraft.parameters.aero.Cl_r+aircraft.parameters.aero.Cl_r_alpha*(jt["alpha_rad"]-aircraft.parameters.aero.Cl_r_alpha_ref_rad),
    "Cl_r_alpha":aircraft.parameters.aero.Cl_r_alpha,
-    "Cl_r_alpha_ref_rad":aircraft.parameters.aero.Cl_r_alpha_ref_rad,
+   "Cl_r_alpha_ref_rad":aircraft.parameters.aero.Cl_r_alpha_ref_rad,
+   "Cn_beta":aircraft.parameters.aero.Cn_beta,
    "Cn_p":aircraft.parameters.aero.Cn_p,
    "Cn_r":aircraft.parameters.aero.Cn_r,
+   "CY_beta":aircraft.parameters.aero.CY_beta,
    "CY_p":aircraft.parameters.aero.CY_p,
    "CY_r":aircraft.parameters.aero.CY_r},
   "_trim_jsbsim":jt,"_trim_repo":rt}
