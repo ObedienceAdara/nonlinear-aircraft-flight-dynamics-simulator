@@ -159,6 +159,35 @@ def lateral_spiral_diagnostic(A_jsbsim: np.ndarray, A_repo: np.ndarray) -> dict:
  }
 
 
+def jsbsim_local_aero_rate_derivatives(J:JsbPlane,tr:dict,delta_rate:float=0.02,alpha_step:float=0.01)->dict:
+ """Finite-difference JSBSim aerodynamic coefficients wrt p/r at the trim.
+
+ The derivatives are taken with respect to the same nondimensional p_hat/r_hat
+ used by the compact stability-derivative model. They include the C172's
+ aerodynamic-reference-point force-to-moment transfer because the queried
+ coefficient values are built from JSBSim's applied aerodynamic loads.
+ """
+ alpha=float(tr["alpha_rad"]); de=float(tr["elevator_rad"])
+ def coeff(alpha_value:float,p:float,r:float)->dict:
+  x=np.array([V_TRIM*np.cos(alpha_value),0.,V_TRIM*np.sin(alpha_value),p,0.,r,0.,alpha_value,0.])
+  J.set_state(x,ALT,(0.,de,0.,0.))
+  return J.aero_coefficient_inputs()
+ span=J.mass_properties()["wing_span_m"]
+ rate_scale=span/(2.*V_TRIM)
+ def derivative(alpha_value:float,axis:str)->dict:
+  plus=coeff(alpha_value,delta_rate if axis=="p" else 0.,delta_rate if axis=="r" else 0.)
+  minus=coeff(alpha_value,-delta_rate if axis=="p" else 0.,-delta_rate if axis=="r" else 0.)
+  names=("Cl","Cn","CY")
+  return {f"{name}_{axis}":float((plus[name]-minus[name])/(2.*delta_rate*rate_scale)) for name in names}
+ at_trim={**derivative(alpha,"p"),**derivative(alpha,"r")}
+ lower=derivative(alpha-alpha_step,"r")["Cl_r"]
+ upper=derivative(alpha+alpha_step,"r")["Cl_r"]
+ at_trim["Cl_r_alpha_finite_difference"]=(upper-lower)/(2.*alpha_step)
+ at_trim["alpha_reference_rad"]=alpha
+ at_trim["delta_rate_rad_s"]=delta_rate
+ return at_trim
+
+
 def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
  jt=trim_jsbsim(J,V_TRIM,ALT); rt=trim(aircraft,env,TrimCondition(V_TRIM,ALT)); lin=linearize_trim(aircraft,env,rt)
  Aj,Bj=jsbsim_jacobian(J,jt); Ar=lin.A[np.ix_(OUR_IDX,OUR_IDX)]; Br=lin.B[OUR_IDX][:,[0,1,2,3]].copy(); Br[:,3]/=T_MAX_N
@@ -170,6 +199,13 @@ def trim_and_modes(J:JsbPlane,aircraft,env)->dict:
   "A_jsbsim":Aj.tolist(),"A_repo":Ar.tolist(),"B_jsbsim":Bj.tolist(),"B_repo":Br.tolist(),
   "state_names":STATE8,"input_names":INPUTS,"modes_jsbsim":mj,"modes_repo":mr,
   "lateral_spiral_diagnostic":lateral_spiral_diagnostic(Aj,Ar),
+  "local_aero_rate_derivatives_jsbsim":jsbsim_local_aero_rate_derivatives(J,jt),
+  "local_aero_rate_derivatives_repo":{
+   "Cl_p":aircraft.parameters.aero.Cl_p,
+   "Cl_r_at_trim":aircraft.parameters.aero.Cl_r+aircraft.parameters.aero.Cl_r_alpha*jt["alpha_rad"],
+   "Cl_r_alpha":aircraft.parameters.aero.Cl_r_alpha,
+   "Cn_r":aircraft.parameters.aero.Cn_r,
+   "CY_r":aircraft.parameters.aero.CY_r},
   "_trim_jsbsim":jt,"_trim_repo":rt}
 
 def doublet(t,t0,width,amp):
