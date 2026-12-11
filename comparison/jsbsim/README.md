@@ -41,6 +41,11 @@ The reference condition is straight, level flight at **55 m/s and 1,000 m**, at 
 | `run_comparison.py` | Orchestrates the complete run |
 | `results/summary.json` | Detailed numeric outputs including A/B matrices and error metrics |
 
+
+## Status of the checked-in result snapshot
+
+The files in `results/` are a historical snapshot from 25 October 2026 and predate later corrections to the comparison harness. Do not treat their numerical tables as current. The latest successful comparison is run [48767944036](https://github.com/ObedienceAdara/nonlinear-aircraft-flight-dynamics-simulator/actions/runs/48767944036) (11 December 2026). The CI artifacts named `fdm-validation-results-py3.11` and `fdm-validation-results-py3.12` contain the current report, summary, and plots. That run reports phugoid natural frequencies of 0.202451 rad/s (JSBSim) and 0.204669 rad/s (repository), a +1.10% repository-reference difference.
+
 ## Interpretation and limits
 
 This is a **code-to-code comparison**, not evidence that either model reproduces a real aircraft. The comparison uses JSBSim-derived coefficients and one local flight condition. The coefficient fit does not represent behavior across the flight envelope. The current model has no \(\dot{\alpha}\) terms, which is investigated with a diagnostic JSBSim variant; this is not a general correction.
