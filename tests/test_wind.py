@@ -60,3 +60,18 @@ def test_dryden_rejects_nonfinite_parameters_and_invalid_steps():
         turbulence.step(10.0, 0.0)
     with pytest.raises(ValueError):
         turbulence.step(float("nan"), 0.01)
+
+ 
+
+def test_one_minus_cosine_gust_analytic_derivative_matches_finite_difference():
+    gust = OneMinusCosineGust(
+        amplitude_m_s=np.array([0.0, 4.0, -2.0]),
+        start_s=3.0,
+        duration_s=12.0,
+    )
+    for t in (3.7, 7.1, 10.3):
+        h = 1e-5
+        numeric = (gust.value(t + h) - gust.value(t - h)) / (2.0 * h)
+        np.testing.assert_allclose(gust.derivative(t), numeric, rtol=1e-7, atol=1e-8)
+    np.testing.assert_allclose(gust.derivative(3.0), np.zeros(3), atol=1e-14)
+    np.testing.assert_allclose(gust.derivative(15.0), np.zeros(3), atol=1e-14)
