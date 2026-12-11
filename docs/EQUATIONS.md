@@ -69,6 +69,46 @@ q_hat = q c / (2V)
 r_hat = r b / (2V)
 ```
 
+## Unsteady aerodynamic derivatives
+
+The nondimensional angle-of-attack rate is
+
+```
+alpha_dot_hat = alpha_dot * c_bar / (2 V)
+CL = CL0 + CL_alpha*alpha + CL_de*de + CL_q*q_hat + CL_adot*alpha_dot_hat
+Cm = Cm0 + Cm_alpha*alpha + Cm_de*de + Cm_q*q_hat + Cm_adot*alpha_dot_hat
+Cl = ... + (Cl_r + Cl_r_alpha*alpha)*r_hat + ...
+```
+
+For air-relative body velocity (V_a^b=[u_a,v_a,w_a]^T),
+
+```
+alpha = atan2(w_a, u_a)
+alpha_dot = (u_a * w_dot_a - w_a * u_dot_a) / (u_a^2 + w_a^2)
+```
+
+The air-relative body acceleration is assembled from the same force and gravity
+terms as the rigid-body equations, with body rotation and the NED wind/gust
+time derivative accounted for:
+
+```
+V_a_dot_body = F_total_body / m + C_NB*g_NED
+               - omega_body x V_a_body - C_NB*wind_dot_NED
+```
+
+Because (C_{L_{\dot\alpha}}) changes lift force, and lift changes the
+acceleration used to calculate (dot\alpha), the nonlinear derivative solves
+the resulting scalar linear feedback algebraically at each state evaluation.
+The final lift force and pitching moment are then evaluated using that rate.
+This is a quasi-steady unsteady-derivative model, not a full aerodynamic lag or
+wake-state model. The alpha-dot coefficients default to zero unless they are
+identified or supplied for the aircraft under study.
+
+`Cl_r_alpha` allows the yaw-rate roll-moment derivative to vary locally with
+angle of attack, matching a first-order approximation to a tabular
+(C_{l_r}(\alpha)) derivative. It is not a general substitute for a full
+multidimensional aerodynamic table.
+
 ## Aerodynamic loads
 
 ```
