@@ -177,7 +177,7 @@ The local aerodynamic coefficient Jacobian is independently estimated by finite-
 |---|---:|---:|---:|
 {rate_rows}
 
-This comparison distinguishes a coefficient-identification mismatch from a difference introduced later by inertia coupling and the rigid-body Jacobian. The (C_{l_r}) and (C_{l_{r\alpha}}) rows are especially relevant to (A_{p,r}); the (C_{n_r}) row checks the smaller yaw-moment contribution through the nonzero (I_{xz}) term.
+This comparison distinguishes a coefficient-identification mismatch from a difference introduced later by inertia coupling and the rigid-body Jacobian. Cl_r and Cl_r_alpha are especially relevant to A[p,r]; Cn_r checks the smaller yaw-moment contribution through the nonzero Ixz term.
 
 ## Level 3 — time responses
 
