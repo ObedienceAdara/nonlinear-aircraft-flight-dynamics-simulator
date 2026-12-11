@@ -53,7 +53,7 @@ def write(summary:dict,path:Path)->None:
  fitted_coefficients=stock["fitted_coefficients"]
  fits=[]
  for k in ("CL","CD","CY","Cl","Cm","Cn"):
-  alpha_dot_score=fq[k].get("r_squared_with_alpha_dot_diagnostic")
+  alpha_dot_score=fq[k].get("r_squared_without_alpha_dot_same_coefficients")
   beta_score=diagnostic.get("CD_r_squared_without_abs_beta") if k=="CD" else None
   extra=(f"{alpha_dot_score:.5f}" if alpha_dot_score is not None
          else f"{beta_score:.5f}" if beta_score is not None else "—")
@@ -62,10 +62,10 @@ def write(summary:dict,path:Path)->None:
  alpha_dot_notes=(
   f"CL_q: q-only fit {diagnostic.get('CL_q_only_fit', fitted_coefficients['CL_q']):.3f}; "
   f"alpha-dot-adjusted partial derivative {diagnostic.get('CL_q_alpha_dot_adjusted', fitted_coefficients['CL_q']):.3f}; "
-  f"diagnostic CL_adot = {diagnostic.get('CL_adot', 0.0):.3f}. "
+  f"deployed CL_adot = {fitted_coefficients.get('CL_adot', 0.0):.3f}. "
   f"Cm_q: q-only fit {diagnostic.get('Cm_q_only_fit', fitted_coefficients['Cm_q']):.3f}; "
   f"alpha-dot-adjusted partial derivative {diagnostic.get('Cm_q_alpha_dot_adjusted', fitted_coefficients['Cm_q']):.3f}; "
-  f"diagnostic Cm_adot = {diagnostic.get('Cm_adot', 0.0):.3f}."
+  f"deployed Cm_adot = {fitted_coefficients.get('Cm_adot', 0.0):.3f}."
  )
  text=f"""# Repository vs JSBSim: Cessna 172 comparison
 
@@ -87,17 +87,35 @@ Raw angular-acceleration discrepancies are {max(raw_angular):.2e} rad/s² at wor
 
 ## Local aerodynamic fit
 
-The **Applied-model R²** is evaluated using only predictors and coefficient values actually used by the repository model. The alternate diagnostic column shows the joint alpha-dot regression for CL/Cm and the drag-fit ablation with CD_abs_beta removed for CD.
+The **Applied-model R²** uses predictors and coefficient values now implemented by the nonlinear model. The alternate column reports the same fitted CL/Cm coefficients with alpha-dot omitted, and the CD fit with CD_abs_beta removed.
 
-| Channel | Applied-model R² | Alternate diagnostic R² | RMS coefficient residual |
+| Channel | Applied-model R² | Reduced-model / ablation R² | RMS coefficient residual |
 |---|---:|---:|---:|
 {fits}
 
 {alpha_dot_notes}
 
-The alpha-dot terms above are **diagnostic regression coefficients**, not terms applied by the repository model. The joint CL/Cm regression uses alpha-dot as a nuisance predictor so the supported coefficient estimates do not force every alpha-dot-correlated effect into CL_q/Cm_q. The applied-model R² is nevertheless recomputed without alpha-dot, because the run-time force/moment model does not implement that term. This separates the estimate of supported derivatives from the actual predictive ability of the compact model; it does not prove alpha-dot is the sole cause of any modal difference.
+### Physical alpha-dot implementation
 
-The fitted absolute-sideslip drag coefficient CD_abs_beta = {fitted_coefficients.get('CD_abs_beta', 0.0):.3f} is implemented by the repository model and included in its applied-model R² ({fq['CD']['r_squared']:.5f}). Removing that term in an ablation drops R² to {diagnostic.get('CD_r_squared_without_abs_beta', fq['CD']['r_squared']):.5f}. The applied drag model also fits CD_alpha2 ({fitted_coefficients.get('CD_alpha2', 0.32):.4f}) rather than inheriting the class default. RMS reconstructed load errors from the applied model are {rec['force_rms_N'][0]:.1f}/{rec['force_rms_N'][1]:.1f}/{rec['force_rms_N'][2]:.1f} N for body-axis forces and {rec['moment_rms_Nm'][0]:.1f}/{rec['moment_rms_Nm'][1]:.1f}/{rec['moment_rms_Nm'][2]:.2f} N·m for roll/pitch/yaw moments.
+The fitted alpha-dot derivatives are now deployed, not merely retained as diagnostics. The coefficient terms use the JSBSim nondimensionalization:
+
+\[
+\hat{\dot\alpha}=\dot\alpha\frac{\bar c}{2V},\quad
+C_L=\ldots+C_{L_{\dot\alpha}}\hat{\dot\alpha},\quad
+C_m=\ldots+C_{m_{\dot\alpha}}\hat{\dot\alpha}.
+\]
+
+The kinematic rate is evaluated from the air-relative body velocity and acceleration:
+
+\[
+\dot\alpha=\frac{u_a\dot w_a-w_a\dot u_a}{u_a^2+w_a^2}.
+\]
+
+Lift depends on alpha-dot, while alpha-dot depends on the acceleration produced by lift. The implementation therefore solves this scalar feedback algebraically for the current state instead of estimating alpha-dot by finite differences or applying a one-step lag. Time-varying wind/gust acceleration is included in the air-relative acceleration derivative. JSBSim's C172 XML uses CL_adot = 1.7 and Cm_adot = -5.2 at this operating point; the identified deployed values are CL_adot = {fitted_coefficients.get('CL_adot', 0.0):.3f} and Cm_adot = {fitted_coefficients.get('Cm_adot', 0.0):.3f}. The regression also estimates Cl_r_alpha = {fitted_coefficients.get('Cl_r_alpha', 0.0):.3f}, representing the alpha dependence of roll moment due to yaw rate.
+
+With alpha-dot applied, the aerodynamic reconstruction RMS pitching-moment error is {rec['moment_rms_Nm'][1]:.2f} N·m; setting both unsteady coefficients to zero increases it to {rec.get('moment_rms_without_alpha_dot_Nm', [0.0, 0.0, 0.0])[1]:.2f} N·m. The corresponding vertical-force RMS errors are {rec['force_rms_N'][2]:.2f} N with alpha-dot and {rec.get('force_rms_without_alpha_dot_N', [0.0, 0.0, 0.0])[2]:.2f} N without it. This is the direct load-reconstruction evidence for the missing pitch-rate physics.
+
+The fitted absolute-sideslip drag coefficient CD_abs_beta = {fitted_coefficients.get('CD_abs_beta', 0.0):.3f} remains part of the deployed model and its applied-model R² ({fq['CD']['r_squared']:.5f}); removing it drops R² to {diagnostic.get('CD_r_squared_without_abs_beta', fq['CD']['r_squared']):.5f}. The drag model also fits CD_alpha2 ({fitted_coefficients.get('CD_alpha2', 0.32):.4f}) instead of inheriting the class default. Total load-reconstruction RMS values are {rec['force_rms_N'][0]:.1f}/{rec['force_rms_N'][1]:.1f}/{rec['force_rms_N'][2]:.1f} N for body-axis forces and {rec['moment_rms_Nm'][0]:.1f}/{rec['moment_rms_Nm'][1]:.1f}/{rec['moment_rms_Nm'][2]:.2f} N·m for roll/pitch/yaw moments.
 
 ## Level 2 — trim and local modes
 
@@ -111,7 +129,17 @@ The fitted absolute-sideslip drag coefficient CD_abs_beta = {fitted_coefficients
 |---|---:|---:|---:|---:|---:|
 {_mode_rows(js,rp)}
 
-The stock-fit model phugoid is {phj:.4f} rad/s (JSBSim) versus {phr:.4f} rad/s (repository). In the alpha-dot-disabled JSBSim run, the reference phugoid is {phjd:.4f} rad/s while the repository value remains {phrd:.4f} rad/s. The same stock-fit repository coefficients are used for both runs, so the A/B test isolates removal of the JSBSim alpha-dot terms rather than mixing it with an independent repository refit. The independently refitted coefficients are retained in summary.json as diagnostics only.
+The stock-fit model phugoid is {phj:.4f} rad/s (JSBSim) versus {phr:.4f} rad/s (repository). In the alpha-dot-disabled JSBSim run, the reference phugoid is {phjd:.4f} rad/s while the repository model is kept unchanged at {phrd:.4f} rad/s. This is a reference-model ablation: the same deployed repository coefficients are used for both runs. It is not a matched-model comparison for the disabled reference. The independently refitted no-alpha-dot coefficients are retained in summary.json for diagnosis only.
+
+### Spiral-mode matrix diagnosis
+
+The spiral root is a real, slow eigenvalue of the lateral block [v, p, r, phi]. The comparison records the complete JSBSim-minus-repository lateral A-matrix difference and a first-order left/right eigenvector sensitivity decomposition in summary.json. The six largest local contributions are:
+
+| Lateral A-matrix entry | JSBSim | Repository | Difference | First-order spiral-root shift (1/s) |
+|---|---:|---:|---:|---:|
+{stock['level2']['lateral_spiral_diagnostic'] and chr(10).join(f"| {x['entry']} | {x['jsbsim']:+.6f} | {x['repo']:+.6f} | {x['jsbsim_minus_repo']:+.6f} | {x['first_order_spiral_shift_per_s']:+.6e} |" for x in stock['level2']['lateral_spiral_diagnostic']['dominant_entries'])}
+
+The sensitivity is evaluated about the repository's spiral eigenvalue and is only a first-order local decomposition. It identifies which Jacobian entries account for the root shift; it is not a substitute for nonlinear maneuver comparison or validation at additional operating points.
 
 ## Level 3 — time responses
 
