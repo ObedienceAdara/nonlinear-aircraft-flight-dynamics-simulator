@@ -329,7 +329,7 @@ def test_report_writer_labels_unsupported_fit_terms(tmp_path):
     output = tmp_path / "REPORT.md"
     write(summary, output)
     report = output.read_text()
-    assert "diagnostic regression coefficients" in report
+    assert "The fitted alpha-dot derivatives are now deployed" in report
     assert "does not independently validate either aerodynamic model" in report
     assert "CD_alpha2" in report
 
@@ -392,11 +392,11 @@ def test_angular_frame_transform_preserves_finite_results_for_coupled_inertia():
     assert result.shape == (3,)
     assert np.isfinite(result).all()
 
-def test_alpha_dot_extended_regression_never_worsens_residual(fitted):
+def test_alpha_dot_physical_terms_improve_applied_fit_over_reduced_model(fitted):
     _, _, quality, _, _ = fitted
     for channel in ("CL", "Cm"):
-        assert quality[channel]["r_squared_with_alpha_dot_diagnostic"] >= (
-            quality[channel]["r_squared_best_supported_terms"] - 1e-12
+        assert quality[channel]["r_squared"] >= (
+            quality[channel]["r_squared_without_alpha_dot_refit"] - 1e-12
         )
 
 def test_fit_metrics_marks_constant_observation_r_squared_undefined():
