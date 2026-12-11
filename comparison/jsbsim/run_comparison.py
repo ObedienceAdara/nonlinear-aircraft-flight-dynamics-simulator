@@ -16,11 +16,15 @@ def pipeline(no_alpha_dot:bool,with_cases:bool=True,common_coefficients:dict|Non
  mp=J.mass_properties()
  identified,identified_quality=fit(data,C.V_TRIM,mp["wing_span_m"],mp["mean_chord_m"])
  if common_coefficients is None:
-  coeffs,quality=identified,identified_quality
+  # The alpha-dependent C172 Cl_r table is poorly represented by a broad
+  # random-sample regression near its alpha=0 table boundary. Anchor its value
+  # and local slope to centered finite differences at the selected trim point.
+  coeffs,quality=C.calibrate_local_lateral_rate_derivatives(J,jt,identified)
+  coeffs,quality=fit(data,C.V_TRIM,mp["wing_span_m"],mp["mean_chord_m"],
+                     fixed_coefficients=coeffs)
  else:
-  # Keep the repository model fixed across stock and alpha-dot-disabled JSBSim.
-  # Independently re-fitting the second condition would confound changes to the
-  # reference model with changes to the repository's fitted q derivatives.
+  # Keep the full coefficient set, including the trim-pivoted Cl_r calibration,
+  # fixed across stock and alpha-dot-disabled JSBSim reference runs.
   coeffs,quality=fit(data,C.V_TRIM,mp["wing_span_m"],mp["mean_chord_m"],
                      fixed_coefficients=common_coefficients)
  aircraft=build_repo_model(J,coeffs); env=build_environment(J,C.ALT)
