@@ -30,6 +30,9 @@ def fitted(plane):
                    (0., jt["elevator_rad"], 0.), n=200)
     mp = plane.mass_properties()
     coeffs, quality = fit(data, C.V_TRIM, mp["wing_span_m"], mp["mean_chord_m"])
+    coeffs, _ = C.calibrate_local_lateral_rate_derivatives(plane, jt, coeffs)
+    coeffs, quality = fit(data, C.V_TRIM, mp["wing_span_m"], mp["mean_chord_m"],
+                          fixed_coefficients=coeffs)
     return build_repo_model(plane, coeffs), build_environment(plane, C.ALT), quality, coeffs, data
 
 
@@ -40,6 +43,18 @@ def test_equations_of_motion_match_jsbsim(plane):
     assert max(result["max_abs_euler_rate_error_rad_s"]) < 1e-9
     assert max(result["max_abs_ned_velocity_error_m_s"]) < 1e-9
 
+
+def test_local_roll_yaw_rate_derivatives_match_jsbsim_at_trim(plane, fitted):
+    aircraft, env, _, _, _ = fitted
+    result = C.trim_and_modes(plane, aircraft, env)
+    jsbsim_rates = result["local_aero_rate_derivatives_jsbsim"]
+    repo_rates = result["local_aero_rate_derivatives_repo"]
+    assert repo_rates["Cl_r_at_trim"] == pytest.approx(jsbsim_rates["Cl_r"], rel=1e-7)
+    assert repo_rates["Cl_r_alpha"] == pytest.approx(
+        jsbsim_rates["Cl_r_alpha_finite_difference"], rel=1e-7
+    )
+    for name in ("Cl_p", "Cn_p", "Cn_r", "CY_p", "CY_r"):
+        assert repo_rates[name] == pytest.approx(jsbsim_rates[name], rel=0.01)
 
 def test_aero_fit_is_good_where_model_can_represent_it(fitted):
     _, _, quality, coeffs, data = fitted
@@ -78,6 +93,10 @@ def test_trim_and_modes_match_jsbsim(plane, fitted):
     )
     spiral_diagnostic = result["lateral_spiral_diagnostic"]
     assert spiral_diagnostic["dominant_entries"][0]["entry"] == "A[p,r]"
+    # Local Cl_r and alpha-slope calibration should remove the previous ~9.4% gap.
+    assert result["modes_repo"]["spiral"]["re"] == pytest.approx(
+        result["modes_jsbsim"]["spiral"]["re"], rel=.02
+    )
 
 
 def test_aileron_pulse_response_matches(plane, fitted):
