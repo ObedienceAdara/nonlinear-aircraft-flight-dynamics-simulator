@@ -132,6 +132,29 @@ class OneMinusCosineGust:
 
         return phase * self.amplitude_m_s
 
+    def derivative(self, t: float) -> np.ndarray:
+        """Analytic NED time derivative of :meth:`value` in m/s²."""
+        tau = float(t) - self.start_s
+        if tau <= 0.0 or tau >= self.duration_s:
+            return np.zeros(3)
+        if getattr(self, "_legacy_profile", False):
+            if tau <= self.rise_s and self.rise_s > 0.0:
+                phase_dot = 0.5 * np.pi / self.rise_s * np.sin(np.pi * tau / self.rise_s)
+            elif tau <= self.rise_s + self.hold_s:
+                phase_dot = 0.0
+            else:
+                fall_time = tau - self.rise_s - self.hold_s
+                phase_dot = (-0.5 * np.pi / self.fall_s * np.sin(np.pi * fall_time / self.fall_s)
+                             if self.fall_s > 0.0 else 0.0)
+        else:
+            half = 0.5 * self.duration_s
+            if tau <= half:
+                phase_dot = 0.5 * np.pi / half * np.sin(np.pi * tau / half)
+            else:
+                fall_time = tau - half
+                phase_dot = -0.5 * np.pi / half * np.sin(np.pi * fall_time / half)
+        return phase_dot * self.amplitude_m_s
+
 
 @dataclass
 class DrydenTurbulence:
