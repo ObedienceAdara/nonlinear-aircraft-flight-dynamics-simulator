@@ -396,7 +396,7 @@ Validation asks whether the mathematical model represents the physical aircraft/
 
 Passing the unit tests does **not** mean the aircraft model is validated.
 
-See [`docs/VALIDATION.md`](docs/VALIDATION.md) for the current roadmap.
+See [`docs/VALIDATION.md`](docs/VALIDATION.md) for the current roadmap. The reproducible open-loop demonstration profiles are listed in [`docs/SCENARIOS.md`](docs/SCENARIOS.md) and can be run with `python main.py --scenario <name>`.
 
 ---
 

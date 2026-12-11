@@ -15,6 +15,7 @@ from identify_aero import collect, fit  # noqa: E402
 import make_model as model_builder  # noqa: E402
 from jsb import JsbPlane  # noqa: E402
 from models import build_environment, build_repo_model  # noqa: E402
+from aircraft6dof.airdata import alpha_dot_from_air_relative_acceleration  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -29,6 +30,9 @@ def fitted(plane):
                    (0., jt["elevator_rad"], 0.), n=200)
     mp = plane.mass_properties()
     coeffs, quality = fit(data, C.V_TRIM, mp["wing_span_m"], mp["mean_chord_m"])
+    coeffs, _ = C.calibrate_local_lateral_rate_derivatives(plane, jt, coeffs)
+    coeffs, quality = fit(data, C.V_TRIM, mp["wing_span_m"], mp["mean_chord_m"],
+                          fixed_coefficients=coeffs)
     return build_repo_model(plane, coeffs), build_environment(plane, C.ALT), quality, coeffs, data
 
 
@@ -39,6 +43,18 @@ def test_equations_of_motion_match_jsbsim(plane):
     assert max(result["max_abs_euler_rate_error_rad_s"]) < 1e-9
     assert max(result["max_abs_ned_velocity_error_m_s"]) < 1e-9
 
+
+def test_local_roll_yaw_rate_derivatives_match_jsbsim_at_trim(plane, fitted):
+    aircraft, env, _, _, _ = fitted
+    result = C.trim_and_modes(plane, aircraft, env)
+    jsbsim_rates = result["local_aero_rate_derivatives_jsbsim"]
+    repo_rates = result["local_aero_rate_derivatives_repo"]
+    assert repo_rates["Cl_r_at_trim"] == pytest.approx(jsbsim_rates["Cl_r"], rel=1e-7)
+    assert repo_rates["Cl_r_alpha"] == pytest.approx(
+        jsbsim_rates["Cl_r_alpha_finite_difference"], rel=1e-7
+    )
+    for name in ("Cl_beta", "Cl_p", "Cn_beta", "Cn_p", "Cn_r", "CY_beta", "CY_p", "CY_r"):
+        assert repo_rates[name] == pytest.approx(jsbsim_rates[name], rel=0.01)
 
 def test_aero_fit_is_good_where_model_can_represent_it(fitted):
     _, _, quality, coeffs, data = fitted
@@ -63,12 +79,27 @@ def test_trim_and_modes_match_jsbsim(plane, fitted):
         assert result["modes_repo"][name]["wn_rad_s"] == pytest.approx(
             result["modes_jsbsim"][name]["wn_rad_s"], rel=.02
         ), name
-        damping_tolerance = 0.12 if name == "short_period" else 0.03
+        damping_tolerance = 0.05 if name == "short_period" else 0.03
         assert result["modes_repo"][name]["zeta"] == pytest.approx(
             result["modes_jsbsim"][name]["zeta"], rel=damping_tolerance
         ), name
     assert result["modes_repo"]["roll_subsidence"]["re"] == pytest.approx(
         result["modes_jsbsim"]["roll_subsidence"]["re"], rel=.02
+    )
+    # The compact local lateral model still has a ~9% spiral-root mismatch;
+    # the A-matrix sensitivity diagnostic records the dominant derivative entries.
+    assert result["modes_repo"]["spiral"]["re"] == pytest.approx(
+        result["modes_jsbsim"]["spiral"]["re"], rel=.10
+    )
+    spiral_diagnostic = result["lateral_spiral_diagnostic"]
+    assert spiral_diagnostic["dominant_entries"]
+    assert all(
+        np.isfinite(item["first_order_spiral_shift_per_s"])
+        for item in spiral_diagnostic["dominant_entries"]
+    )
+    # Local Cl_r and alpha-slope calibration should remove the previous ~9.4% gap.
+    assert result["modes_repo"]["spiral"]["re"] == pytest.approx(
+        result["modes_jsbsim"]["spiral"]["re"], rel=.02
     )
 
 
@@ -98,6 +129,26 @@ def test_collected_alpha_dot_is_finite_and_varies(fitted):
     assert np.isfinite(data["alpha_dot"]).all()
     assert np.std(data["alpha_dot"]) > 1e-8
 
+def test_jsbsim_alpha_dot_matches_kinematic_definition(fitted):
+    _, _, _, _, data = fitted
+    calculated = np.array([
+        alpha_dot_from_air_relative_acceleration(
+            np.array([u, v, w]), np.array([udot, 0.0, wdot])
+        )
+        for u, v, w, udot, wdot in zip(
+            data["u"], data["vv"], data["w"], data["udot"], data["wdot"]
+        )
+    ])
+    np.testing.assert_allclose(calculated, data["alpha_dot"], rtol=1e-5, atol=1e-6)
+
+
+def test_alpha_dependent_roll_yaw_rate_derivative_is_identified(fitted):
+    _, _, _, coeffs, _ = fitted
+    assert "Cl_r_alpha" in coeffs
+    assert np.isfinite(coeffs["Cl_r_alpha"])
+    assert coeffs["Cl_r_alpha"] > 0.5
+
+
 def test_pitch_rate_derivatives_are_adjusted_for_alpha_dot(fitted):
     _, _, quality, coeffs, _ = fitted
     diagnostic = quality["diagnostics"]
@@ -106,14 +157,14 @@ def test_pitch_rate_derivatives_are_adjusted_for_alpha_dot(fitted):
     assert abs(coeffs["CL_q"] - diagnostic["CL_q_only_fit"]) > 0.2
     assert abs(coeffs["Cm_q"] - diagnostic["Cm_q_only_fit"]) > 0.5
 
-def test_alpha_dot_terms_are_diagnostic_not_deployed_coefficients(fitted):
+def test_alpha_dot_terms_are_deployed_coefficients(fitted):
     _, _, quality, coeffs, _ = fitted
-    assert "CL_adot" in quality["diagnostics"]
-    assert "Cm_adot" in quality["diagnostics"]
-    assert "CL_adot" not in coeffs
-    assert "Cm_adot" not in coeffs
-    assert np.isfinite(quality["diagnostics"]["CL_adot"])
-    assert np.isfinite(quality["diagnostics"]["Cm_adot"])
+    assert "CL_adot" in coeffs and "Cm_adot" in coeffs
+    assert coeffs["CL_adot"] == pytest.approx(quality["diagnostics"]["CL_adot"])
+    assert coeffs["Cm_adot"] == pytest.approx(quality["diagnostics"]["Cm_adot"])
+    assert np.isfinite(coeffs["CL_adot"]) and np.isfinite(coeffs["Cm_adot"])
+    assert quality["CL"]["r_squared"] > quality["CL"]["r_squared_without_alpha_dot_same_coefficients"]
+    assert quality["Cm"]["r_squared"] > quality["Cm"]["r_squared_without_alpha_dot_same_coefficients"]
 
 def test_drag_quadratic_alpha_coefficient_is_fitted(fitted):
     _, _, _, coeffs, _ = fitted
@@ -155,7 +206,8 @@ def test_fit_can_score_a_fixed_coefficient_set(fitted, plane):
     observed = data["CL"]
     predicted = (fixed["CL0"] + fixed["CL_alpha"] * alpha
                  + fixed["CL_de"] * de
-                 + fixed["CL_q"] * data["q"] * mp["mean_chord_m"] / (2 * C.V_TRIM))
+                 + fixed["CL_q"] * data["q"] * mp["mean_chord_m"] / (2 * C.V_TRIM)
+                 + fixed["CL_adot"] * data["alpha_dot"] * mp["mean_chord_m"] / (2 * C.V_TRIM))
     expected_r2 = 1.0 - np.sum((observed - predicted) ** 2) / np.sum(
         (observed - np.mean(observed)) ** 2
     )
@@ -224,6 +276,8 @@ def test_aerodynamic_identification_is_reproducible(fitted, plane):
     _, _, _, coeffs, data = fitted
     mp = plane.mass_properties()
     repeat, _ = fit(data, C.V_TRIM, mp["wing_span_m"], mp["mean_chord_m"])
+    jsb_trim = C.trim_jsbsim(plane, C.V_TRIM, C.ALT)
+    repeat, _ = C.calibrate_local_lateral_rate_derivatives(plane, jsb_trim, repeat)
     assert repeat == pytest.approx(coeffs, rel=1e-12, abs=1e-12)
 
 def test_phugoid_frequency_is_checked_after_alpha_dot_adjustment(plane, fitted):
@@ -248,7 +302,7 @@ def test_alpha_dot_ab_keeps_repository_coefficients_fixed(plane):
                        common_coefficients=stock["fitted_coefficients"])
     assert no_adot["fitted_coefficients"] == pytest.approx(stock["fitted_coefficients"])
     assert no_adot["level2"]["modes_repo"]["phugoid"]["wn_rad_s"] == pytest.approx(
-        stock["level2"]["modes_repo"]["phugoid"]["wn_rad_s"], abs=1e-12
+        stock["level2"]["modes_repo"]["phugoid"]["wn_rad_s"], abs=1e-10
     )
     assert "independent_refit_diagnostic" in no_adot
     assert "shared stock-fit coefficient set" in no_adot["independent_refit_diagnostic"]["note"]
@@ -302,7 +356,7 @@ def test_report_writer_labels_unsupported_fit_terms(tmp_path):
     output = tmp_path / "REPORT.md"
     write(summary, output)
     report = output.read_text()
-    assert "diagnostic regression coefficients" in report
+    assert "The fitted alpha-dot derivatives are now deployed" in report
     assert "does not independently validate either aerodynamic model" in report
     assert "CD_alpha2" in report
 
@@ -365,11 +419,11 @@ def test_angular_frame_transform_preserves_finite_results_for_coupled_inertia():
     assert result.shape == (3,)
     assert np.isfinite(result).all()
 
-def test_alpha_dot_extended_regression_never_worsens_residual(fitted):
+def test_alpha_dot_physical_terms_improve_applied_fit_over_reduced_model(fitted):
     _, _, quality, _, _ = fitted
     for channel in ("CL", "Cm"):
-        assert quality[channel]["r_squared_with_alpha_dot_diagnostic"] >= (
-            quality[channel]["r_squared_best_supported_terms"] - 1e-12
+        assert quality[channel]["r_squared"] >= (
+            quality[channel]["r_squared_without_alpha_dot_refit"] - 1e-12
         )
 
 def test_fit_metrics_marks_constant_observation_r_squared_undefined():
@@ -382,7 +436,11 @@ def test_fit_quality_residuals_match_applied_coefficient_prediction(fitted):
     _, _, quality, coeffs, data = fitted
     alpha, de, q = data["alpha"], data["de"], data["q"]
     chord = 1.49352
-    predicted = coeffs["CL0"] + coeffs["CL_alpha"] * alpha + coeffs["CL_de"] * de + coeffs["CL_q"] * q * chord / (2*C.V_TRIM)
+    predicted = (
+        coeffs["CL0"] + coeffs["CL_alpha"] * alpha + coeffs["CL_de"] * de
+        + coeffs["CL_q"] * q * chord / (2*C.V_TRIM)
+        + coeffs["CL_adot"] * data["alpha_dot"] * chord / (2*C.V_TRIM)
+    )
     residual = data["CL"] - predicted
     assert quality["CL"]["rms_residual"] == pytest.approx(np.sqrt(np.mean(residual**2)), abs=1e-12)
     assert quality["CL"]["max_residual"] == pytest.approx(np.max(np.abs(residual)), abs=1e-12)

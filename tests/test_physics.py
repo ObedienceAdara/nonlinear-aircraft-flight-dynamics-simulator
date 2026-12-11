@@ -1,9 +1,10 @@
 import numpy as np
 import pytest
 from aircraft6dof.aero import AeroCoefficients, aerodynamic_loads
-from aircraft6dof.equations import AircraftParameters,state_derivative
+from aircraft6dof.equations import AircraftParameters,state_derivative,rigid_body_derivative
 from aircraft6dof.mathutils import quat_from_euler321,dcm_body_to_ned_from_quat
 from aircraft6dof.state import AircraftState,ControlInput,Environment,VehicleGeometry
+from aircraft6dof.airdata import alpha_dot_from_air_relative_acceleration
 from aircraft6dof.propulsion import Propulsion
 
 def params():
@@ -137,3 +138,84 @@ def test_absolute_sideslip_drag_coefficient_is_optional_and_applied():
     assert with_beta_drag["CD"] - baseline["CD"] == pytest.approx(
         extra_coefficient * abs(args[1])
     )
+
+ 
+def test_alpha_dot_kinematics_match_derivative_of_atan2():
+    velocity = np.array([52.0, 1.2, 4.5])
+    acceleration = np.array([-1.8, 0.3, 2.1])
+    exact = alpha_dot_from_air_relative_acceleration(velocity, acceleration)
+    h = 1e-7
+    alpha0 = np.arctan2(velocity[2], velocity[0])
+    alpha1 = np.arctan2(
+        velocity[2] + h * acceleration[2],
+        velocity[0] + h * acceleration[0],
+    )
+    assert exact == pytest.approx((alpha1 - alpha0) / h, rel=1e-7)
+
+
+def test_alpha_dot_rate_is_zero_when_longitudinal_vertical_flow_is_zero():
+    assert alpha_dot_from_air_relative_acceleration(
+        np.array([0.0, 30.0, 0.0]), np.ones(3)
+    ) == 0.0
+
+
+def test_alpha_dot_coefficients_enter_lift_and_pitch_moment():
+    from aircraft6dof.aero import coefficient_buildup
+
+    args = (0.04, 0.01, 0.0, 0.03, 0.0, 55.0, 10.9, 1.49,
+            (0.0, -0.02, 0.0))
+    coefficients = AeroCoefficients(CL_adot=1.7, Cm_adot=-5.2)
+    baseline = coefficient_buildup(*args, AeroCoefficients())
+    unsteady = coefficient_buildup(*args, coefficients, alpha_dot_rad_s=0.4)
+    rate_hat = 0.4 * args[7] / (2.0 * args[5])
+    assert unsteady["CL"] - baseline["CL"] == pytest.approx(1.7 * rate_hat)
+    assert unsteady["Cm"] - baseline["Cm"] == pytest.approx(-5.2 * rate_hat)
+
+
+def test_cl_yaw_rate_derivative_can_vary_with_angle_of_attack():
+    from aircraft6dof.aero import coefficient_buildup
+
+    args = (0.08, 0.0, 0.0, 0.0, 0.12, 55.0, 10.9, 1.49,
+            (0.0, 0.0, 0.0))
+    coefficients = AeroCoefficients(Cl_r=0.08, Cl_r_alpha=1.17)
+    low = coefficient_buildup(*args, coefficients)["Cl"]
+    high_args = (0.16, *args[1:])
+    high = coefficient_buildup(*high_args, coefficients)["Cl"]
+    expected_change = coefficients.Cl_r_alpha * (0.16 - 0.08) * (
+        args[4] * args[6] / (2.0 * args[5])
+    )
+    assert high - low == pytest.approx(expected_change)
+
+
+def test_alpha_dot_lift_feedback_solution_is_consistent_with_final_acceleration():
+    geometry = params().geometry
+    aero = AeroCoefficients(CL_adot=1.7, Cm_adot=-5.2)
+    aircraft_parameters = AircraftParameters(geometry, aero, Propulsion(max_thrust_N=0.0))
+    state = AircraftState(
+        position_ned_m=np.array([0.0, 0.0, -1000.0]),
+        velocity_body_m_s=np.array([49.0, 1.5, 5.2]),
+        omega_body_rad_s=np.array([0.04, -0.03, 0.07]),
+        quaternion_bn=quat_from_euler321(0.03, 0.04, -0.02),
+    )
+    env = Environment(gravity_ned_m_s2=np.array([0.0, 0.0, 9.80665]))
+    command = ControlInput(aileron=0.01, elevator=-0.02, rudder=0.0, throttle=0.0)
+
+    derivative = state_derivative(state, command, env, aircraft_parameters)
+    # In still air, body velocity derivative is also the air-relative body
+    # acceleration. Recover alpha-dot from the final acceleration and then
+    # reconstruct the exact force/moment used by the nonlinear derivative.
+    alpha_dot = alpha_dot_from_air_relative_acceleration(
+        state.velocity_body_m_s, derivative.velocity_body_m_s
+    )
+    force, moment, _ = aerodynamic_loads(
+        env.density_kg_m3, state.velocity_body_m_s,
+        np.arctan2(state.velocity_body_m_s[2], state.velocity_body_m_s[0]),
+        np.arcsin(state.velocity_body_m_s[1] / np.linalg.norm(state.velocity_body_m_s)),
+        *state.omega_body_rad_s, geometry,
+        np.array([command.aileron, command.elevator, command.rudder]),
+        aero, alpha_dot,
+    )
+    expected = rigid_body_derivative(
+        state, force, moment, env.gravity_ned_m_s2, geometry
+    )
+    np.testing.assert_allclose(derivative.vector(), expected.vector(), rtol=1e-11, atol=1e-10)
