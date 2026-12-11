@@ -180,9 +180,10 @@ def jsbsim_local_aero_rate_derivatives(J:JsbPlane,tr:dict,delta_rate:float=0.02,
   names=("Cl","Cn","CY")
   return {f"{name}_{axis}":float((plus[name]-minus[name])/(2.*delta_rate*rate_scale)) for name in names}
  at_trim={**derivative(alpha,"p"),**derivative(alpha,"r")}
- lower=derivative(alpha-alpha_step,"r")["Cl_r"]
+ # C172's Clr table starts at alpha=0; use a one-sided forward difference
+ # so the local slope is not contaminated by extrapolation below that boundary.
  upper=derivative(alpha+alpha_step,"r")["Cl_r"]
- at_trim["Cl_r_alpha_finite_difference"]=(upper-lower)/(2.*alpha_step)
+ at_trim["Cl_r_alpha_finite_difference"]=(upper-at_trim["Cl_r"])/alpha_step
  at_trim["alpha_reference_rad"]=alpha
  at_trim["delta_rate_rad_s"]=delta_rate
  return at_trim
