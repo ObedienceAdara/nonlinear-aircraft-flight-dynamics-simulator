@@ -66,7 +66,7 @@ def write(summary:dict,path:Path)->None:
    ("CY_p","CY_p","CY_p"),
    ("CY_r","CY_r","CY_r"),
   )
-  rate_rows="\\n".join(
+  rate_rows=chr(10).join(
    f"| {label} | {rate_js[js_key]:+.5f} | {rate_repo[repo_key]:+.5f} | "
    f"{rate_repo[repo_key]-rate_js[js_key]:+.5f} |"
    for label,js_key,repo_key in rate_pairs
