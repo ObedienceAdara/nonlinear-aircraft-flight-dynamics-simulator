@@ -158,6 +158,7 @@ def environment(t: float) -> Environment:
     return Environment(
         wind_ned_m_s=np.array([5.0, 2.0, 0.0]),
         gust_ned_m_s=gust.value(t),
+        gust_dot_ned_m_s2=gust.derivative(t),
         density_kg_m3=atm.density_kg_m3,
         speed_of_sound_m_s=atm.speed_of_sound_m_s,
         gravity_ned_m_s2=np.array([0.0, 0.0, 9.806]),
