@@ -89,7 +89,9 @@ def test_reported_moment_uses_actuator_that_produced_state(monkeypatch):
         [second_step_control.aileron, second_step_control.elevator, second_step_control.rudder],
     )
 
-    def fake_aerodynamic_loads(rho, vrel_body, alpha, beta, p, q, r, geometry, controls_vec, coeffs):
+    monkeypatch.setattr(reporting, "alpha_dot_for_state", lambda *args: 0.0)
+
+    def fake_aerodynamic_loads(rho, vrel_body, alpha, beta, p, q, r, geometry, controls_vec, coeffs, alpha_dot_rad_s=0.0):
         # Diagnostic load: make the reported roll moment uniquely identify the
         # actuator deflection used by the reporting layer.
         da = float(controls_vec[0])

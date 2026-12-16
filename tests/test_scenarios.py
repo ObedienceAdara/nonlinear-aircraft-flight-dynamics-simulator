@@ -8,7 +8,7 @@ from aircraft6dof.state import ControlInput
 def test_named_scenarios_are_registered_with_distinct_durations():
     assert set(main.SCENARIO_CONFIGS) == {
         "trim-hold", "longitudinal-doublet", "lateral-pulse",
-        "gust-response", "combined-demo",
+        "gust-response", "combined-demo", "closed-loop-altitude-hold", "closed-loop-waypoint",
     }
     assert main.SCENARIO_CONFIGS["trim-hold"]["duration_s"] == 20.0
     assert main.SCENARIO_CONFIGS["longitudinal-doublet"]["duration_s"] == 40.0

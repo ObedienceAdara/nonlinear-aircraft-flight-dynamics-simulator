@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -76,6 +77,8 @@ class SimulationHistory:
     control_command_rad: np.ndarray
     actuator_deflection_rad: np.ndarray
     actuator_deflection_for_state_rad: np.ndarray
+    reference: np.ndarray | None = None
+    reference_names: tuple[str, ...] = ()
 
 
 class Simulator:
@@ -136,6 +139,27 @@ class Simulator:
                     last_valid_states=[],
                 )
 
+    @staticmethod
+    def _reference_mapping(reference_value):
+        if reference_value is None:
+            raise ValueError("reference callback returned None")
+        if hasattr(reference_value, "as_dict"):
+            reference_value = reference_value.as_dict()
+        if not isinstance(reference_value, Mapping):
+            raise TypeError("reference must be a mapping of scalar telemetry values")
+        values = {}
+        for key, value in reference_value.items():
+            if isinstance(value, (bool, np.bool_)):
+                numeric = float(value)
+            elif isinstance(value, (int, float, np.number)):
+                numeric = float(value)
+            else:
+                raise TypeError(f"reference value {key!r} must be numeric or boolean")
+            if not np.isfinite(numeric):
+                raise ValueError(f"reference value {key!r} must be finite")
+            values[str(key)] = numeric
+        return values
+
     def run(
         self,
         initial,
@@ -145,31 +169,31 @@ class Simulator:
         dt_s,
         actuators: ActuatorSet | None = None,
         guard: SimulationGuardConfig | None = None,
+        *,
+        controller=None,
+        reference=None,
     ):
-        """Integrate the aircraft with RK4, optional actuators, and health guards.
+        """Run legacy open-loop inputs or a sampled-data state-feedback controller.
 
-        Controls and environment may be constants or callbacks accepting time.
-        Time-aware callbacks are evaluated at each RK4 stage. If actuator
-        dynamics are supplied, the surface actuator states are advanced once
-        at the interval boundary and held through that interval; throttle is
-        still sampled at the RK4 stage times. Without actuators, surface
-        commands are evaluated at every RK4 stage.
+        With a controller, reference must be a mapping or a callback accepting
+        (state, time_s). The controller callback accepts
+        (state, reference, environment, time_s, dt_s) and returns ControlInput.
+        It is evaluated once at each integration boundary and its command is
+        held across all four RK4 substages. This prevents controller integrators
+        and stateful guidance from advancing four times per physical timestep.
 
-        ``actuator_deflection_rad[i]`` records the surface value selected at
-        interval i's boundary: the updated/held deflection with actuators, or
-        the start-time command sample without actuators. Direct-control surfaces
-        may vary at the RK4 stages, so the boundary sample is not necessarily
-        held over that interval.
-        ``actuator_deflection_for_state_rad[i]`` records the surface value at
-        the corresponding output state node for load reconstruction. For smooth
-        direct-control callbacks, that node value is the endpoint command; it
-        is not an average of the surface command over the interval.
-
-        A stateful discrete source such as DrydenTurbulence.step() must not be
-        advanced from the environment callback, because RK4 calls that callback
-        multiple times per step. Advance such a source once per interval and
-        return its cached sample for the four stages instead.
+        Without a controller, existing time-only controls and environment
+        callbacks retain their original RK4-stage sampling semantics.
         """
+        if not np.isfinite(duration_s) or duration_s <= 0.0:
+            raise ValueError("duration_s must be positive and finite")
+        if not np.isfinite(dt_s) or dt_s <= 0.0:
+            raise ValueError("dt_s must be positive and finite")
+        if controller is not None and reference is None:
+            raise ValueError("reference is required when a feedback controller is supplied")
+        if controller is None and controls is None:
+            raise ValueError("controls or controller must be supplied")
+
         guard = SimulationGuardConfig() if guard is None else guard
         n = int(round(duration_s / dt_s))
         t = np.linspace(0.0, n * dt_s, n + 1)
@@ -184,21 +208,53 @@ class Simulator:
         def at(value, time):
             return value(time) if callable(value) else value
 
+        def reference_at(state, time):
+            if reference is None:
+                return None
+            value = reference(state, float(time)) if callable(reference) else reference
+            return self._reference_mapping(value)
+
+        def command_at(state, reference_value, environment_value, time):
+            value = controller(
+                state, reference_value, environment_value, float(time), float(dt_s)
+            )
+            if not isinstance(value, ControlInput):
+                raise TypeError("controller must return an aircraft6dof.ControlInput")
+            return value
+
         initial_time = float(t[0])
         self._check_state_finite(s, initial_time, 0)
         env0 = at(environment, initial_time)
         self._check_sanity(s, env0, guard, initial_time, 0)
         recent_valid.append((initial_time, s.vector().copy()))
 
+        reference_current = reference_at(s, initial_time)
+        reference_names = tuple(sorted(reference_current)) if reference_current is not None else ()
+        reference_history = (
+            np.empty((n + 1, len(reference_names)), dtype=float)
+            if reference_current is not None else None
+        )
+
+        def store_reference(index, values):
+            if reference_history is None:
+                return
+            if values is None or tuple(sorted(values)) != reference_names:
+                raise ValueError("reference keys must remain constant throughout a simulation")
+            reference_history[index] = [values[name] for name in reference_names]
+
+        store_reference(0, reference_current)
+        current_command = (
+            command_at(s, reference_current, env0, initial_time)
+            if controller is not None else at(controls, initial_time)
+        )
         X[0] = s.vector()
         E[0] = euler321_from_quat(s.quaternion_bn)
-        initial_command = at(controls, initial_time)
         C[0] = np.array([
-            initial_command.aileron,
-            initial_command.elevator,
-            initial_command.rudder,
-            initial_command.throttle,
-        ])
+            current_command.aileron,
+            current_command.elevator,
+            current_command.rudder,
+            current_command.throttle,
+        ], dtype=float)
         if actuators is None:
             initial_actual = C[0, :3].copy()
         else:
@@ -212,37 +268,31 @@ class Simulator:
 
         for i in range(n):
             ti = float(t[i])
-            command = at(controls, ti)
+            command = current_command if controller is not None else at(controls, ti)
             command_vec = np.array([
-                command.aileron,
-                command.elevator,
-                command.rudder,
-                command.throttle,
-            ])
-            if actuators is None:
-                actual_surfaces = command_vec[:3].copy()
-            else:
-                actual_surfaces = actuators.step(command_vec[:3], dt_s)
-
+                command.aileron, command.elevator, command.rudder, command.throttle
+            ], dtype=float)
+            actual_surfaces = (
+                command_vec[:3].copy() if actuators is None
+                else actuators.step(command_vec[:3], dt_s)
+            )
             C[i] = command_vec
             A[i] = actual_surfaces
-
-            # Keep the actuator model discrete at the integration boundaries,
-            # but evaluate time-dependent forcing and direct controls at every
-            # RK4 stage. This avoids mutating persistent actuator state four
-            # times during one aircraft step.
             stage_surfaces = actual_surfaces.copy()
 
             def derivative_at_stage(x, stage_time_s):
                 nonlocal stage_surfaces
-                stage_input_time = float(stage_time_s)
-                # Treat a grid-aligned discontinuity as right-continuous at the
-                # next interval's start, but use the left limit for this
-                # interval's k4 stage. Otherwise the new command would receive
-                # a spurious dt/6 contribution to the preceding interval.
-                if stage_input_time > ti + 0.5 * dt_s:
-                    stage_input_time = float(np.nextafter(stage_input_time, ti))
-                stage_command = at(controls, stage_input_time)
+                if controller is not None:
+                    stage_command = command
+                    stage_input_time = float(stage_time_s)
+                else:
+                    stage_input_time = float(stage_time_s)
+                    # A grid-aligned step is right-continuous at the next
+                    # interval's start, not at this interval's k4 endpoint.
+                    if stage_input_time > ti + 0.5 * dt_s:
+                        stage_input_time = float(np.nextafter(stage_input_time, ti))
+                    stage_command = at(controls, stage_input_time)
+
                 if actuators is None:
                     stage_surfaces = np.array([
                         stage_command.aileron,
@@ -262,11 +312,8 @@ class Simulator:
 
             try:
                 s = rk4_step(
-                    s,
-                    dt_s,
-                    derivative_at_stage,
-                    time_s=float(t[i + 1]),
-                    step_index=i + 1,
+                    s, dt_s, derivative_at_stage,
+                    time_s=float(t[i + 1]), step_index=i + 1,
                     stage_time_s=ti,
                 )
                 env_end = at(environment, float(t[i + 1]))
@@ -289,13 +336,22 @@ class Simulator:
             E[i + 1] = euler321_from_quat(s.quaternion_bn)
             recent_valid.append((float(t[i + 1]), s.vector().copy()))
 
-        final_command = at(controls, float(t[-1]))
+            reference_current = reference_at(s, float(t[i + 1]))
+            store_reference(i + 1, reference_current)
+            if controller is not None:
+                current_command = command_at(
+                    s, reference_current, env_end, float(t[i + 1])
+                )
+
+        final_command = (
+            current_command if controller is not None else at(controls, float(t[-1]))
+        )
         C[-1] = np.array([
             final_command.aileron,
             final_command.elevator,
             final_command.rudder,
             final_command.throttle,
-        ])
+        ], dtype=float)
         if actuators is None:
             A[-1] = C[-1, :3]
         else:
@@ -305,4 +361,8 @@ class Simulator:
                 actuators.rudder.position_rad,
             ])
 
-        return SimulationHistory(t, X, E, C, A, A_state)
+        return SimulationHistory(
+            t, X, E, C, A, A_state,
+            reference=reference_history,
+            reference_names=reference_names,
+        )

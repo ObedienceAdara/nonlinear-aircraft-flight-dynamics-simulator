@@ -2,31 +2,41 @@
 
 Run from the repository root after installing the project dependencies:
 
-```bash
+~~~bash
 python main.py --list-scenarios
 python main.py --scenario trim-hold
 python main.py --scenario longitudinal-doublet
 python main.py --scenario lateral-pulse
 python main.py --scenario gust-response
 python main.py --scenario combined-demo
-```
+python main.py --scenario closed-loop-altitude-hold
+python main.py --scenario closed-loop-waypoint
+~~~
 
-Each run begins from the numerical straight-and-level trim of the generic demonstration aircraft at 55 m/s and 1,000 m. First-order surface actuators are initialized at the trim deflections. The atmosphere is held at its 1,000 m reference values. Unless an output path is supplied with `--output-dir`, results are written to `outputs/<scenario-name>/`; the default `combined-demo` retains the historical `outputs/` path.
+Each run begins from the numerical straight-and-level trim of the generic demonstration aircraft at 55 m/s and 1,000 m. First-order surface actuators are initialized at the trim deflections. The atmosphere is held at its 1,000 m reference values. Unless an output path is supplied with --output-dir, results are written to outputs/<scenario-name>/; the default combined-demo retains the historical outputs/ path.
 
-| Scenario | Duration | Environment | Perturbation |
+| Scenario | Duration | Control mode | Reference / excitation |
 |---|---:|---|---|
-| `trim-hold` | 20 s | Still air | Trim controls held; baseline equilibrium/numerical drift check |
-| `longitudinal-doublet` | 40 s | Still air | +1° elevator from 1–2 s, −1° from 2–3 s |
-| `lateral-pulse` | 20 s | Still air | +1° aileron from 1–2.5 s; rudder held at trim |
-| `gust-response` | 40 s | 5 m/s steady NED wind and deterministic one-minus-cosine gust | Trim controls held; gust starts at 10 s and lasts 12 s, peak vector [0, 4, 2] m/s NED |
-| `combined-demo` | 40 s | Same wind/gust as above | Original demonstration schedule: −1.5° elevator from 8–16 s, +3° aileron and +1° rudder from 18–26 s, +0.10 throttle from 12 s onward |
+| trim-hold | 20 s | Open loop | Trim controls held; equilibrium/numerical drift check |
+| longitudinal-doublet | 40 s | Open loop | +1° elevator from 1–2 s, −1° from 2–3 s |
+| lateral-pulse | 20 s | Open loop | +1° aileron from 1–2.5 s |
+| gust-response | 40 s | Open loop | 5 m/s steady wind and deterministic one-minus-cosine gust |
+| combined-demo | 40 s | Open loop | Original scheduled elevator, throttle, aileron and rudder inputs |
+| closed-loop-altitude-hold | 55 s | Closed loop | +20 m altitude step, 55 m/s airspeed and northbound course |
+| closed-loop-waypoint | 100 s | Closed loop | Three-leg local-NED route with interpolated altitude and airspeed references |
 
-## Interpretation
+## Closed-loop control architecture
 
-These are **open-loop response experiments**. No autopilot, attitude-hold, waypoint controller, or recovery law is active. The control schedules are prescribed inputs, not feedback control. Consequently, large pitch/bank/altitude changes in the combined case should not be interpreted as tracking performance or stabilized flight.
+The controller is a sampled-data cascade. The longitudinal channel converts altitude error and climb rate into a bounded pitch command, then uses pitch error and pitch rate to command elevator. A separate airspeed PI term commands throttle. The lateral-directional channel converts wrapped ground-course error into a bounded bank command, then uses bank error and roll rate to command aileron. Rudder feedback damps sideslip and yaw rate.
 
-Use `trim-hold` to check the equilibrium independently of disturbances, `longitudinal-doublet` for pitch/airspeed response, `lateral-pulse` for roll/yaw coupling, and `gust-response` for wind/gust response. Use `combined-demo` only when the interaction of the original scheduled inputs is the object of study.
+The waypoint guidance is pure pursuit in the local horizontal NED plane. The first waypoint is the route anchor; the active leg points to the next waypoint. A lookahead point is projected along the active segment, while altitude and airspeed are linearly interpolated along that leg. The active waypoint advances when the aircraft enters the acceptance radius or passes the waypoint. This is a demonstration guidance law, not a certified route planner.
 
-The gust supplies both velocity and its analytic time derivative to the environment. The derivative is used when computing air-relative angle-of-attack rate; omitting it would make the α-dot calculation inconsistent during the gust ramp.
+The controller is evaluated once per simulation interval and the resulting command is held across all four RK4 stages. This makes the controller update period explicit and prevents stateful integrators from being advanced four times per aircraft timestep. With an ActuatorSet, surface deflections are advanced once at the interval boundary and held for the same interval.
 
-All parameter values remain generic demonstration assumptions, not identified properties of a particular aircraft. The 0.15 m CG-to-aerodynamic-reference offset and first-order actuator time constants/rate/position limits are illustrative.
+## Output and interpretation
+
+Closed-loop runs export the same state, actuator and aerodynamic channels as other runs, plus reference_* columns in simulation.csv. The summary records altitude and airspeed tracking RMS errors and, for waypoint guidance, cross-track error and route-completion status.
+
+The generic controller gains, aerodynamic coefficients, actuator characteristics and waypoint route are engineering demonstration assumptions. These scenarios verify implementation and provide repeatable software experiments; they do not establish handling qualities, flight safety, or suitability for a real aircraft. No wind-aware route planner, obstacle avoidance, navigation estimator, sensor failure model, envelope protection, or flight recovery system is included.
+
+The original open-loop scenarios remain available. Large responses in combined-demo are prescribed-input responses, not controller tracking performance.
