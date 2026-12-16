@@ -50,7 +50,7 @@ The files in `results/` are a historical snapshot from 25 October 2026 and preda
 
 ## Interpretation and limits
 
-This is a **code-to-code comparison**, not evidence that either model reproduces a real aircraft. The comparison uses JSBSim-derived coefficients and one local flight condition. The coefficient fit does not represent behavior across the flight envelope. The current model has no \(\dot{\alpha}\) terms, which is investigated with a diagnostic JSBSim variant; this is not a general correction.
+This is a **code-to-code comparison**, not evidence that either model reproduces a real aircraft. The comparison uses JSBSim-derived coefficients and one local flight condition. The coefficient fit does not represent behavior across the flight envelope. The repository model now applies compact, locally identified alpha-dot-dependent CL and Cm derivatives. These terms improve the single-condition comparison but are not a general unsteady-aerodynamics correction or an envelope-wide model.
 
 No conclusion is made about stall, post-stall behavior, large control inputs, other aircraft, wind-tunnel accuracy, or flight-test validity. A credible validation campaign needs independent aircraft data, sensitivity studies, broader flight conditions, and documented acceptance criteria.
 
