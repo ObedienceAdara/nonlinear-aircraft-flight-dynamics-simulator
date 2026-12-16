@@ -1,6 +1,7 @@
 """Project-level entry point for the nonlinear aircraft 6-DOF simulator."""
 
 from pathlib import Path
+import argparse
 import sys
 
 import numpy as np
@@ -31,6 +32,29 @@ from aircraft6dof.trim import trim
 
 OUTPUT_DIR = ROOT / "outputs"
 REFERENCE_ALTITUDE_M = 1000.0
+
+SCENARIO_CONFIGS = {
+    "trim-hold": {
+        "description": "Trimmed straight-and-level hold in still air; no control disturbance.",
+        "duration_s": 20.0, "dt_s": 0.02,
+    },
+    "longitudinal-doublet": {
+        "description": "Small +/-1 deg elevator doublet in still air; isolates longitudinal response.",
+        "duration_s": 40.0, "dt_s": 0.02,
+    },
+    "lateral-pulse": {
+        "description": "Small +1 deg aileron pulse in still air with rudder held at trim.",
+        "duration_s": 20.0, "dt_s": 0.02,
+    },
+    "gust-response": {
+        "description": "Trim controls held while steady wind and a one-minus-cosine gust act on the aircraft.",
+        "duration_s": 40.0, "dt_s": 0.02,
+    },
+    "combined-demo": {
+        "description": "Original open-loop combined demo: elevator, throttle, lateral commands, wind and gust.",
+        "duration_s": 40.0, "dt_s": 0.02,
+    },
+}
 
 
 def build_aircraft() -> AircraftModel:
@@ -147,8 +171,7 @@ def controls(t: float, baseline: ControlInput | None = None) -> ControlInput:
 
 
 def environment(t: float) -> Environment:
-    # The demo deliberately holds the 1,000 m reference atmosphere constant.
-    # This is a fixed-environment experiment, not an altitude-varying ISA model.
+    """Combined-demo atmosphere, steady wind and analytic one-minus-cosine gust."""
     atm = standard_atmosphere(REFERENCE_ALTITUDE_M)
     gust = OneMinusCosineGust(
         amplitude_m_s=np.array([0.0, 4.0, 2.0]),
@@ -158,47 +181,112 @@ def environment(t: float) -> Environment:
     return Environment(
         wind_ned_m_s=np.array([5.0, 2.0, 0.0]),
         gust_ned_m_s=gust.value(t),
+        gust_dot_ned_m_s2=gust.derivative(t),
         density_kg_m3=atm.density_kg_m3,
         speed_of_sound_m_s=atm.speed_of_sound_m_s,
         gravity_ned_m_s2=np.array([0.0, 0.0, 9.806]),
     )
 
 
-def main() -> int:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+def still_air_environment(t: float) -> Environment:
+    """Fixed 1,000 m atmosphere with zero wind and gust."""
+    del t
+    atm = standard_atmosphere(REFERENCE_ALTITUDE_M)
+    return Environment(
+        density_kg_m3=atm.density_kg_m3,
+        speed_of_sound_m_s=atm.speed_of_sound_m_s,
+        gravity_ned_m_s2=np.array([0.0, 0.0, 9.806]),
+    )
+
+
+def scenario_environment(name: str, t: float) -> Environment:
+    """Return the environment profile for a named open-loop demo scenario."""
+    if name not in SCENARIO_CONFIGS:
+        raise ValueError(f"unknown scenario {name!r}; choose from {tuple(SCENARIO_CONFIGS)}")
+    return environment(t) if name in ("gust-response", "combined-demo") else still_air_environment(t)
+
+
+def scenario_controls(name: str, t: float, baseline: ControlInput) -> ControlInput:
+    """Return the scenario command schedule as increments about a solved trim."""
+    if name not in SCENARIO_CONFIGS:
+        raise ValueError(f"unknown scenario {name!r}; choose from {tuple(SCENARIO_CONFIGS)}")
+    if name == "combined-demo":
+        return controls(t, baseline)
+    if name in ("trim-hold", "gust-response"):
+        return baseline
+    if name == "longitudinal-doublet":
+        delta = (1.0 if 1.0 <= t < 2.0 else -1.0 if 2.0 <= t < 3.0 else 0.0)
+        return ControlInput(
+            aileron=baseline.aileron,
+            elevator=baseline.elevator + np.deg2rad(delta),
+            rudder=baseline.rudder,
+            throttle=baseline.throttle,
+        )
+    if name == "lateral-pulse":
+        delta = 1.0 if 1.0 <= t < 2.5 else 0.0
+        return ControlInput(
+            aileron=baseline.aileron + np.deg2rad(delta),
+            elevator=baseline.elevator,
+            rudder=baseline.rudder,
+            throttle=baseline.throttle,
+        )
+    raise ValueError(f"scenario {name!r} has no command schedule")
+
+
+def run_scenario(name: str, output_dir: Path | None = None) -> int:
+    config = SCENARIO_CONFIGS[name]
     aircraft = build_aircraft()
-    env0 = environment(0.0)
+    environment_of_t = lambda t: scenario_environment(name, t)
+    env0 = environment_of_t(0.0)
     initial_condition = trim_initial_condition(aircraft, env0)
-    control_schedule = lambda t: controls(t, initial_condition.controls)
+    control_schedule = lambda t: scenario_controls(name, t, initial_condition.controls)
     actuators = build_actuators(initial_condition.controls)
+    out_dir = (Path(output_dir) if output_dir is not None else
+               OUTPUT_DIR if name == "combined-demo" else OUTPUT_DIR / name)
+    out_dir.mkdir(parents=True, exist_ok=True)
     try:
         history = Simulator(aircraft).run(
             initial_condition.state,
             control_schedule,
-            environment,
-            duration_s=40.0,
-            dt_s=0.02,
+            environment_of_t,
+            duration_s=config["duration_s"],
+            dt_s=config["dt_s"],
             actuators=actuators,
         )
         export_simulation(
             history,
-            OUTPUT_DIR,
+            out_dir,
             controls=control_schedule,
-            environment=environment,
+            environment=environment_of_t,
             aircraft=aircraft,
         )
     except SimulationDivergenceError as exc:
         print(exc.report(), file=sys.stderr)
         return 2
-
-    print("Aircraft 6-DOF simulation complete.")
-    print(f"Output directory: {OUTPUT_DIR}")
+    print(f"Aircraft 6-DOF scenario complete: {name}")
+    print(f"Description: {config['description']}")
+    print(f"Output directory: {out_dir}")
     print(f"Samples: {len(history.time_s)}")
     print(f"Initial condition: numerical trim at {initial_condition.condition.airspeed_m_s:.1f} m/s, "
           f"{initial_condition.condition.altitude_m:.0f} m.")
-    print("Atmosphere: fixed 1,000 m reference conditions throughout the demonstration.")
-    print("Generated simulation.csv, simulation_summary.json, and engineering plots.")
+    print("Atmosphere: fixed 1,000 m reference conditions throughout the scenario.")
+    print("Note: scenarios are open-loop response experiments; no recovery/autopilot law is active.")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run a reproducible nonlinear 6-DOF demo scenario.")
+    parser.add_argument("--scenario", choices=tuple(SCENARIO_CONFIGS), default="combined-demo")
+    parser.add_argument("--output-dir", type=Path, default=None,
+                        help="Output directory (defaults to outputs/ or outputs/<scenario>/).")
+    parser.add_argument("--list-scenarios", action="store_true", help="List available demo scenarios and exit.")
+    args = parser.parse_args(argv)
+    if args.list_scenarios:
+        for key, value in SCENARIO_CONFIGS.items():
+            print(f"{key:24s} {value['duration_s']:5.1f} s  {value['description']}")
+        return 0
+    return run_scenario(args.scenario, args.output_dir)
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

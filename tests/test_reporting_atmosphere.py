@@ -34,3 +34,11 @@ def test_reported_atmosphere_matches_fixed_environment_not_instantaneous_altitud
     np.testing.assert_allclose(rows[0]["pressure_Pa"], reference.pressure_Pa, rtol=1e-5)
     np.testing.assert_allclose(rows[0]["density_kg_m3"], env.density_kg_m3)
     np.testing.assert_allclose(rows[0]["speed_of_sound_m_s"], env.speed_of_sound_m_s)
+    np.testing.assert_allclose(
+        [rows[0]["wind_n_m_s"], rows[0]["wind_e_m_s"], rows[0]["wind_d_m_s"]],
+        env.wind_ned_m_s,
+    )
+    np.testing.assert_allclose(
+        [rows[0]["gust_n_m_s"], rows[0]["gust_e_m_s"], rows[0]["gust_d_m_s"]],
+        env.gust_ned_m_s,
+    )

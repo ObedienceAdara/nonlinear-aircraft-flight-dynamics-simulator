@@ -47,6 +47,8 @@ def _series(history, controls, environment, aircraft):
         pos, vb, om, quat = x[0:3], x[3:6], x[6:9], x[9:13]
         C = dcm_body_to_ned_from_quat(quat); vn = C @ vb
         env = environment(float(ti)) if callable(environment) else environment
+        wind = np.asarray(env.wind_ned_m_s, dtype=float)
+        gust = np.asarray(env.gust_ned_m_s, dtype=float)
         command_vec = command_history[i]
         actual_surfaces = actuator_for_state[i]
         node_surfaces = actuator_history[i]
