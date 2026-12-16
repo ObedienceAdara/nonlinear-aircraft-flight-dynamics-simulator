@@ -36,14 +36,14 @@ def _finite_reference(reference, key: str) -> float:
 class LongitudinalGains:
     """Cascade gains; these are generic demonstration values, not tuned aircraft data."""
 
-    altitude_kp_rad_per_m: float = 0.0018
-    altitude_ki_rad_per_m_s: float = 0.000015
-    climb_rate_kd_rad_per_m_s: float = 0.012
-    pitch_kp_elevator_per_rad: float = 0.85
-    pitch_rate_kd_elevator_per_rad_s: float = 0.35
-    speed_kp_throttle_per_m_s: float = 0.025
-    speed_ki_throttle_per_m: float = 0.0015
-    max_pitch_offset_rad: float = float(np.deg2rad(12.0))
+    altitude_kp_rad_per_m: float = 0.0009
+    altitude_ki_rad_per_m_s: float = 0.000004
+    climb_rate_kd_rad_per_m_s: float = 0.008
+    pitch_kp_elevator_per_rad: float = 0.55
+    pitch_rate_kd_elevator_per_rad_s: float = 0.18
+    speed_kp_throttle_per_m_s: float = 0.045
+    speed_ki_throttle_per_m: float = 0.002
+    max_pitch_offset_rad: float = float(np.deg2rad(10.0))
     max_elevator_rad: float = float(np.deg2rad(25.0))
     min_throttle: float = 0.0
     max_throttle: float = 1.0
@@ -55,11 +55,11 @@ class LongitudinalGains:
 class LateralGains:
     """Course-to-bank, bank-to-aileron and yaw/sideslip damping gains."""
 
-    course_kp: float = 1.1
-    roll_kp_aileron_per_rad: float = 0.75
+    course_kp: float = 0.8
+    roll_kp_aileron_per_rad: float = 0.55
     roll_rate_kd_aileron_per_rad_s: float = 0.28
     sideslip_k_beta: float = 0.45
-    yaw_rate_k_r: float = 0.12
+    yaw_rate_k_r: float = 0.10
     max_bank_rad: float = float(np.deg2rad(25.0))
     max_aileron_rad: float = float(np.deg2rad(25.0))
     max_rudder_rad: float = float(np.deg2rad(25.0))
@@ -122,7 +122,7 @@ class LongitudinalController:
         elevator = (
             self.trim_controls.elevator
             - g.pitch_kp_elevator_per_rad * pitch_error
-            - g.pitch_rate_kd_elevator_per_rad_s * float(state.omega_body_rad_s[1])
+            + g.pitch_rate_kd_elevator_per_rad_s * float(state.omega_body_rad_s[1])
         )
         elevator = _clip(elevator, -g.max_elevator_rad, g.max_elevator_rad)
 
@@ -196,7 +196,7 @@ class LateralDirectionalController:
         rudder = (
             self.trim_controls.rudder
             - g.sideslip_k_beta * beta
-            - g.yaw_rate_k_r * yaw_rate
+            + g.yaw_rate_k_r * yaw_rate
         )
         rudder = _clip(rudder, -g.max_rudder_rad, g.max_rudder_rad)
         return aileron, rudder
