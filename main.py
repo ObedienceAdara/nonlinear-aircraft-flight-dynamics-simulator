@@ -22,6 +22,8 @@ from aircraft6dof import (
     VehicleGeometry,
 )
 from aircraft6dof.actuators import ActuatorChannel, ActuatorSet
+from aircraft6dof.control import CascadedFlightController
+from aircraft6dof.guidance import FixedGuidance, Waypoint, WaypointGuidance
 from aircraft6dof.aero import AeroCoefficients
 from aircraft6dof.atmosphere import standard_atmosphere
 from aircraft6dof.equations import AircraftParameters
@@ -53,6 +55,14 @@ SCENARIO_CONFIGS = {
     "combined-demo": {
         "description": "Original open-loop combined demo: elevator, throttle, lateral commands, wind and gust.",
         "duration_s": 40.0, "dt_s": 0.02,
+    },
+    "closed-loop-altitude-hold": {
+        "description": "Closed-loop altitude and airspeed hold using cascaded pitch/elevator and speed/throttle feedback.",
+        "duration_s": 55.0, "dt_s": 0.02,
+    },
+    "closed-loop-waypoint": {
+        "description": "Closed-loop waypoint route using pure-pursuit course guidance and longitudinal/lateral-directional feedback.",
+        "duration_s": 100.0, "dt_s": 0.02,
     },
 }
 
@@ -239,8 +249,38 @@ def run_scenario(name: str, output_dir: Path | None = None) -> int:
     environment_of_t = lambda t: scenario_environment(name, t)
     env0 = environment_of_t(0.0)
     initial_condition = trim_initial_condition(aircraft, env0)
-    control_schedule = lambda t: scenario_controls(name, t, initial_condition.controls)
     actuators = build_actuators(initial_condition.controls)
+
+    controller = None
+    guidance = None
+    if name == "closed-loop-altitude-hold":
+        guidance = FixedGuidance(
+            altitude_m=REFERENCE_ALTITUDE_M + 20.0,
+            airspeed_m_s=initial_condition.condition.airspeed_m_s,
+            course_rad=0.0,
+        )
+        controller = CascadedFlightController(
+            initial_condition.controls, initial_condition.euler_rad
+        )
+    elif name == "closed-loop-waypoint":
+        guidance = WaypointGuidance(
+            [
+                Waypoint(0.0, 0.0, REFERENCE_ALTITUDE_M, 55.0),
+                Waypoint(1300.0, 0.0, REFERENCE_ALTITUDE_M + 15.0, 55.0),
+                Waypoint(2500.0, 300.0, REFERENCE_ALTITUDE_M + 25.0, 55.0),
+                Waypoint(3600.0, 900.0, REFERENCE_ALTITUDE_M + 20.0, 55.0),
+            ],
+            acceptance_radius_m=45.0,
+            lookahead_distance_m=240.0,
+        )
+        controller = CascadedFlightController(
+            initial_condition.controls, initial_condition.euler_rad
+        )
+
+    control_schedule = (
+        None if controller is not None
+        else lambda t: scenario_controls(name, t, initial_condition.controls)
+    )
     out_dir = (Path(output_dir) if output_dir is not None else
                OUTPUT_DIR if name == "combined-demo" else OUTPUT_DIR / name)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -252,6 +292,8 @@ def run_scenario(name: str, output_dir: Path | None = None) -> int:
             duration_s=config["duration_s"],
             dt_s=config["dt_s"],
             actuators=actuators,
+            controller=controller,
+            reference=guidance,
         )
         export_simulation(
             history,
@@ -270,7 +312,11 @@ def run_scenario(name: str, output_dir: Path | None = None) -> int:
     print(f"Initial condition: numerical trim at {initial_condition.condition.airspeed_m_s:.1f} m/s, "
           f"{initial_condition.condition.altitude_m:.0f} m.")
     print("Atmosphere: fixed 1,000 m reference conditions throughout the scenario.")
-    print("Note: scenarios are open-loop response experiments; no recovery/autopilot law is active.")
+    if controller is None:
+        print("Control mode: open-loop scheduled input response.")
+    else:
+        print("Control mode: sampled-data closed-loop feedback at the simulation timestep.")
+        print("Reference channels are recorded in simulation.csv and simulation_summary.json.")
     return 0
 
 

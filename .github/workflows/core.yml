@@ -37,6 +37,8 @@ jobs:
       - run: python -m pip install -e ".[dev,compare]"
       - run: pytest
       - run: python main.py
+      - run: python main.py --scenario closed-loop-altitude-hold
+      - run: python main.py --scenario closed-loop-waypoint
       - run: python comparison/jsbsim/run_comparison.py
       - uses: actions/upload-artifact@v4
         if: always()

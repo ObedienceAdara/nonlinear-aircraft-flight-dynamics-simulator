@@ -3,6 +3,8 @@ from .state import AircraftState, ControlInput, Environment, VehicleGeometry
 from .trim import TrimCondition, TrimError, TrimResult
 from .linearize import LinearModel, linearize_trim
 from .simulation import Simulator, SimulationDivergenceError, SimulationGuardConfig
+from .control import (CascadedFlightController, LongitudinalController, LateralDirectionalController, LongitudinalGains, LateralGains)
+from .guidance import FixedGuidance, Waypoint, WaypointGuidance
 
 __all__ = [
     "AircraftModel",
@@ -18,4 +20,12 @@ __all__ = [
     "TrimResult",
     "LinearModel",
     "linearize_trim",
+    "CascadedFlightController",
+    "LongitudinalController",
+    "LateralDirectionalController",
+    "LongitudinalGains",
+    "LateralGains",
+    "FixedGuidance",
+    "Waypoint",
+    "WaypointGuidance",
 ]

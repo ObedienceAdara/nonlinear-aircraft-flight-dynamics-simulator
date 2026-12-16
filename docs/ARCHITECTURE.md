@@ -208,3 +208,14 @@ High-fidelity results require aircraft-specific:
 - appropriate Earth/atmosphere model for the mission.
 
 The software architecture is designed so those models can be inserted without rewriting the rigid-body integrator.
+
+
+## Closed-loop control and guidance
+
+The optional control layer is implemented in control.py and guidance.py. Longitudinal control is cascaded: altitude error and climb rate generate a bounded pitch reference, pitch error and pitch rate generate elevator demand, and airspeed error generates throttle demand. Lateral-directional control converts wrapped ground-course error to a bounded bank reference, controls bank with aileron and roll-rate damping, and damps sideslip/yaw rate with rudder.
+
+WaypointGuidance follows a piecewise-linear local-NED route using a pure-pursuit lookahead point. Altitude and airspeed are interpolated along each active leg. The first waypoint is the route anchor. Waypoint transitions are deterministic and use the configured acceptance radius or a passed-waypoint condition.
+
+Simulator.run accepts a sampled-data controller callback and a state-dependent reference callback. Guidance and controller updates occur once at each integration boundary; the resulting ControlInput is held through the four RK4 stages. This is distinct from the legacy time-only open-loop control callback, which retains RK4-stage sampling semantics. SimulationHistory stores numeric reference channels and state-aligned throttle alongside state and actuator histories. Reporting uses the state-aligned surfaces and throttle when reconstructing aerodynamic and propulsion loads, rather than a newly sampled command for the next interval.
+
+The generic gains and route are demonstration assumptions. The controller does not supply navigation estimation, obstacle avoidance, flight-envelope protection, fault handling, or a validated recovery system.
