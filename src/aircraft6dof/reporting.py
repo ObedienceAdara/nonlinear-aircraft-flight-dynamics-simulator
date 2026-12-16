@@ -43,6 +43,7 @@ def _series(history, controls, environment, aircraft):
     command_history = history.control_command_rad
     actuator_history = history.actuator_deflection_rad
     actuator_for_state = history.actuator_deflection_for_state_rad
+    throttle_for_state = getattr(history, "throttle_for_state", None)
     geom, aero, propulsion = aircraft.parameters.geometry, aircraft.parameters.aero, aircraft.parameters.propulsion
     rows = []
     for i, (ti, x) in enumerate(zip(t, X)):
@@ -52,6 +53,10 @@ def _series(history, controls, environment, aircraft):
         wind = np.asarray(env.wind_ned_m_s, dtype=float)
         gust = np.asarray(env.gust_ned_m_s, dtype=float)
         command_vec = command_history[i]
+        state_throttle = (
+            float(throttle_for_state[i])
+            if throttle_for_state is not None else float(command_vec[3])
+        )
         actual_surfaces = actuator_for_state[i]
         node_surfaces = actuator_history[i]
         air = air_data(vb, quat, env)
@@ -62,7 +67,7 @@ def _series(history, controls, environment, aircraft):
             aileron=float(actual_surfaces[0]),
             elevator=float(actual_surfaces[1]),
             rudder=float(actual_surfaces[2]),
-            throttle=float(command_vec[3]),
+            throttle=state_throttle,
         )
         state = AircraftState(pos, vb, om, quat)
         alpha_dot = alpha_dot_for_state(state, effective_control, env, aircraft.parameters)
@@ -77,7 +82,7 @@ def _series(history, controls, environment, aircraft):
             aero,
             alpha_dot,
         )
-        fp, mp = propulsion.force_and_moment(command_vec[3], V)
+        fp, mp = propulsion.force_and_moment(state_throttle, V)
         # Report the thermodynamic state implied by the same density and sound speed
         # used by the dynamics. Do not substitute ISA values at current geometric
         # altitude when the caller intentionally uses a fixed atmosphere.
@@ -95,7 +100,7 @@ def _series(history, controls, environment, aircraft):
             "aileron_command_rad": command_vec[0], "elevator_command_rad": command_vec[1], "rudder_command_rad": command_vec[2],
             "aileron_rad": node_surfaces[0], "elevator_rad": node_surfaces[1], "rudder_rad": node_surfaces[2],
             "aileron_for_state_rad": actual_surfaces[0], "elevator_for_state_rad": actual_surfaces[1], "rudder_for_state_rad": actual_surfaces[2],
-            "throttle": command_vec[3],
+            "throttle": state_throttle, "throttle_command": command_vec[3],
             "wind_n_m_s": wind[0], "wind_e_m_s": wind[1], "wind_d_m_s": wind[2], "gust_n_m_s": gust[0], "gust_e_m_s": gust[1], "gust_d_m_s": gust[2],
             "temperature_K": temperature_K, "pressure_Pa": pressure_Pa, "density_kg_m3": env.density_kg_m3, "speed_of_sound_m_s": env.speed_of_sound_m_s,
         }

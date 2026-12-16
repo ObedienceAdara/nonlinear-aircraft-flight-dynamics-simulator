@@ -113,7 +113,7 @@ def test_simulator_samples_feedback_once_per_interval_and_records_reference():
 
     def controller(state, reference, environment, time_s, dt_s):
         calls.append(float(time_s))
-        return ControlInput(elevator=-0.01, throttle=0.5)
+        return ControlInput(elevator=-0.01, throttle=0.4 + time_s)
 
     history = Simulator(aircraft).run(
         initial,
@@ -133,6 +133,8 @@ def test_simulator_samples_feedback_once_per_interval_and_records_reference():
     )
     np.testing.assert_allclose(history.reference[:, 1], [1000.0, 1000.1, 1000.2, 1000.3])
     np.testing.assert_allclose(history.control_command_rad[:, 1], -0.01)
+    np.testing.assert_allclose(history.control_command_rad[:, 3], [0.4, 0.5, 0.6, 0.7])
+    np.testing.assert_allclose(history.throttle_for_state, [0.4, 0.4, 0.5, 0.6])
 
 
 def test_fixed_guidance_returns_stable_flight_reference():

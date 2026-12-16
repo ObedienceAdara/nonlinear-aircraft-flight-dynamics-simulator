@@ -37,6 +37,7 @@ def test_reporting_reconstructs_alpha_dot_dependent_aero_loads_exactly():
         rudder=np.deg2rad(0.4),
         throttle=0.62,
     )
+    reported_state_throttle = 0.48
     command = np.array([[control.aileron, control.elevator, control.rudder, control.throttle]])
     surfaces = command[:, :3].copy()
     history = SimpleNamespace(
@@ -48,11 +49,18 @@ def test_reporting_reconstructs_alpha_dot_dependent_aero_loads_exactly():
         actuator_deflection_for_state_rad=surfaces,
         reference=None,
         reference_names=(),
+        throttle_for_state=np.array([0.48]),
     )
 
     rows = _series(history, None, lambda _time: environment, aircraft)
+    state_control = ControlInput(
+        aileron=control.aileron,
+        elevator=control.elevator,
+        rudder=control.rudder,
+        throttle=reported_state_throttle,
+    )
     air = air_data(state.velocity_body_m_s, state.quaternion_bn, environment)
-    alpha_dot = alpha_dot_for_state(state, control, environment, parameters)
+    alpha_dot = alpha_dot_for_state(state, state_control, environment, parameters)
     expected_force, expected_moment, expected_coefficients = aerodynamic_loads(
         environment.density_kg_m3,
         air.velocity_body_m_s,
@@ -66,6 +74,8 @@ def test_reporting_reconstructs_alpha_dot_dependent_aero_loads_exactly():
     )
 
     assert alpha_dot != 0.0
+    np.testing.assert_allclose(rows[0]["throttle"], reported_state_throttle)
+    np.testing.assert_allclose(rows[0]["throttle_command"], control.throttle)
     np.testing.assert_allclose(rows[0]["alpha_dot_rad_s"], alpha_dot, rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(
         [rows[0]["CL"], rows[0]["Cm"]],

@@ -79,6 +79,7 @@ class SimulationHistory:
     actuator_deflection_for_state_rad: np.ndarray
     reference: np.ndarray | None = None
     reference_names: tuple[str, ...] = ()
+    throttle_for_state: np.ndarray | None = None
 
 
 class Simulator:
@@ -202,6 +203,7 @@ class Simulator:
         C = np.empty((n + 1, 4))
         A = np.empty((n + 1, 3))
         A_state = np.empty((n + 1, 3))
+        T_state = np.empty(n + 1, dtype=float)
         s = initial
         recent_valid = deque(maxlen=guard.history_size)
 
@@ -255,6 +257,7 @@ class Simulator:
             current_command.rudder,
             current_command.throttle,
         ], dtype=float)
+        T_state[0] = float(current_command.throttle)
         if actuators is None:
             initial_actual = C[0, :3].copy()
         else:
@@ -279,9 +282,10 @@ class Simulator:
             C[i] = command_vec
             A[i] = actual_surfaces
             stage_surfaces = actual_surfaces.copy()
+            stage_throttle = float(command.throttle)
 
             def derivative_at_stage(x, stage_time_s):
-                nonlocal stage_surfaces
+                nonlocal stage_surfaces, stage_throttle
                 if controller is not None:
                     stage_command = command
                     stage_input_time = float(stage_time_s)
@@ -302,11 +306,12 @@ class Simulator:
                 else:
                     stage_surfaces = actual_surfaces
                 stage_environment = at(environment, stage_input_time)
+                stage_throttle = float(stage_command.throttle)
                 effective = ControlInput(
                     aileron=float(stage_surfaces[0]),
                     elevator=float(stage_surfaces[1]),
                     rudder=float(stage_surfaces[2]),
-                    throttle=float(stage_command.throttle),
+                    throttle=stage_throttle,
                 )
                 return self.aircraft.derivative(x, effective, stage_environment)
 
@@ -332,6 +337,7 @@ class Simulator:
                 raise
 
             A_state[i + 1] = stage_surfaces
+            T_state[i + 1] = stage_throttle
             X[i + 1] = s.vector()
             E[i + 1] = euler321_from_quat(s.quaternion_bn)
             recent_valid.append((float(t[i + 1]), s.vector().copy()))
@@ -365,4 +371,5 @@ class Simulator:
             t, X, E, C, A, A_state,
             reference=reference_history,
             reference_names=reference_names,
+            throttle_for_state=T_state,
         )
